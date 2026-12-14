@@ -44,18 +44,23 @@ export function pinRootFor({ env = process.env, project, task, run, home } = {})
   return join(home ? join(home, '.ia') : iaHome(env), 'work-v1', project, task);
 }
 
-// The projects a door, which takes a task only, derives from a workspace's real
-// path: its folder name as a slug, or, in a door that keys pins by workspace,
-// that slug and the first 16 hex of the path's SHA-256. The resolver derives
-// none: its caller names --project.
+// The projects a door, which takes a task only, derives for a workspace given by
+// its real path: the folder name as a slug, or, in a door that keys pins by
+// workspace, that slug and the first 16 hex of the path's SHA-256. A door that
+// does not key uses the path it was given, so through a link it takes the link's
+// name. The resolver derives none: its caller names --project.
 export function doorProjects(workspaceRoot) {
   const named = basename(workspaceRoot).replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 128) || 'workspace';
   return { named, keyed: `${named.slice(0, 111)}-${createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 16)}` };
 }
 
+// The workspace folder a pin records: repositoryRoot in a format 4 method pin, root before it.
+export const pinnedRoot = pin => (pin?.format === 4 ? pin.workspace?.repositoryRoot : pin?.workspace?.root);
+
 // The owner test of every read and write, of a method pin (lib/method-pin.mjs) too.
-export function requireOwner(path, pinnedRoot, workspaceRoot) {
-  if (!sameWorkspace(pinnedRoot, workspaceRoot)) throw new PinError(`${path} binds a task in ${pinnedRoot}, not in ${workspaceRoot}: a task belongs to one repository; use that repository or another task folder`, 'IA-CORE-RUN-MISMATCH', { pinnedRoot });
+export function requireOwner(path, pin, workspaceRoot) {
+  const root = pinnedRoot(pin);
+  if (!sameWorkspace(root, workspaceRoot)) throw new PinError(`${path} binds a task in ${root}, not in ${workspaceRoot}: a task belongs to one repository; use that repository or another task folder`, 'IA-CORE-RUN-MISMATCH', { pinnedRoot: root });
 }
 
 // A format 1 pin as format 3: its one kit, and its one key from its intent.
@@ -73,12 +78,12 @@ export function readPin(pinRoot, workspaceRoot) {
   if (!existsSync(path)) return null;
   let pin;
   try { pin = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw new PinError(`${path} is not JSON: ${error.message}`, 'IA-CORE-PIN-MALFORMED'); }
+  if (pinnedRoot(pin)) requireOwner(path, pin, workspaceRoot);
   if (pin.format === 1 && pin.workspace?.root && pin.kit?.id && pin.intent?.entry && pin.intent?.activity) pin = upgrade(pin);
   if (pin.format === 2) pin = { ...pin, format: PIN_FORMAT, legacyFormat: 2 };
   const shaped = pin.format === PIN_FORMAT && pin.workspace?.root && pin.kits && typeof pin.kits === 'object' && pin.keys && typeof pin.keys === 'object'
     && Object.values(pin.keys).every(k => k && typeof k.kit === 'string' && typeof k.capability === 'string' && pin.kits[k.kit]);
   if (!shaped) throw new PinError(`${path} is not a format ${PIN_FORMAT} task binding (nor a format 1 one)`, 'IA-CORE-PIN-MALFORMED');
-  requireOwner(path, pin.workspace.root, workspaceRoot);
   return { ...pin, path };
 }
 
@@ -88,7 +93,7 @@ export function readPin(pinRoot, workspaceRoot) {
 function publishHistory(pinRoot, revision, bytes) {
   const history = join(pinRoot, `binding.${revision}.json`);
   if (existsSync(history)) {
-    if (!readFileSync(history).equals(bytes)) throw new PinError('task pin history already contains different bytes', 'IA-CORE-PIN-CONFLICT');
+    if (!readFileSync(history).equals(bytes)) throw new PinError(`${history} already holds other bytes than revision ${revision} of this task pin`, 'IA-CORE-PIN-CONFLICT');
     return;
   }
   const staged = join(pinRoot, `.binding.${revision}.${process.pid}-${Date.now()}.tmp`);
@@ -116,7 +121,7 @@ export function writePin(pinRoot, record, previous) {
   try {
     const currentBytes = existsSync(path) ? readFileSync(path) : null;
     const current = currentBytes ? JSON.parse(currentBytes.toString('utf8')) : null;
-    if (current) requireOwner(path, current.workspace?.root, record.workspace.root);
+    if (current) requireOwner(path, current, record.workspace.root);
     if ((current?.revision ?? null) !== (previous?.revision ?? null)) throw new PinError('task pin changed during resolution; resolve again against the current revision', 'IA-CORE-PIN-CONFLICT');
     const revision = (previous?.revision ?? 0) + 1;
     const pin = { format: PIN_FORMAT, revision, ...record, createdAt: new Date().toISOString(), supersedes: previous ? previous.revision : null };

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { canonicalMethod, isDigest, methodError } from './method-json.mjs';
 import { acquireClosureLock } from './closure-lock.mjs';
-import { requireOwner } from './pin.mjs';
+import { pinnedRoot, requireOwner } from './pin.mjs';
 
 const fail = message => { throw methodError(message, 'IA-CORE-PIN-CONFLICT'); };
 const read = path => {
@@ -25,11 +25,9 @@ function validate(pin) {
   return pin;
 }
 
-// A format 4 pin records its repository as workspace.repositoryRoot, an older one as
-// workspace.root. A format 4 pin that records none has only its native identity to test.
+// A format 4 pin that records no repository has only its native identity to test.
 function requireMethodOwner(path, pin, workspaceRoot) {
-  const pinnedRoot = pin?.format === 4 ? pin.workspace?.repositoryRoot : pin?.workspace?.root;
-  if (pin?.format !== 4 || pinnedRoot) requireOwner(path, pinnedRoot, workspaceRoot);
+  if (pin.format !== 4 || pinnedRoot(pin)) requireOwner(path, pin, workspaceRoot);
 }
 
 // With workspaceRoot, a pin of another repository is refused.
@@ -38,9 +36,10 @@ export function readMethodPin(root, { allowLegacy = false, workspaceRoot } = {})
   if (!existsSync(path)) return null;
   const pin = JSON.parse(read(path));
   const legacy = allowLegacy && [1, 2, 3].includes(pin.format) && Number.isSafeInteger(pin.revision) && pin.revision > 0;
-  if (!legacy) validate(pin);
+  // The owner comes first, so another repository's pin never asks for a rebind.
+  if (!legacy && !pinnedRoot(pin)) validate(pin);
   if (workspaceRoot !== undefined) requireMethodOwner(path, pin, workspaceRoot);
-  return pin;
+  return legacy ? pin : validate(pin);
 }
 
 export function previewMethodRebind(pin, kitId, nextClosureSha256) {

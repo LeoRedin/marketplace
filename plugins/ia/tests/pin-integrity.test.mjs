@@ -176,7 +176,7 @@ test('history already published with equal bytes is kept; other bytes refuse', t
   const one = writePin(pinRoot, record(at('proj'))), bytes = readFileSync(join(pinRoot, 'binding.json'));
   writeFileSync(join(pinRoot, 'binding.1.json'), 'other');
   const before = snapshot(pinRoot);
-  assert.throws(() => writePin(pinRoot, record(at('proj')), one), error => error.code === 'IA-CORE-PIN-CONFLICT');
+  assert.throws(() => writePin(pinRoot, record(at('proj')), one), error => error.code === 'IA-CORE-PIN-CONFLICT' && error.message.startsWith(`${join(pinRoot, 'binding.1.json')} `));
   assert.deepEqual(snapshot(pinRoot), before);
   writeFileSync(join(pinRoot, 'binding.1.json'), bytes);
   assert.equal(writePin(pinRoot, record(at('proj')), one).revision, 2);

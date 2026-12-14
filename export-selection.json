@@ -1233,7 +1233,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/method-pin.mjs",
-      "sha256": "f8a413b313f99beaa7e0ee5a9d05c9fcc3d421e9a1b685bd7d2c0a9a4b685880"
+      "sha256": "a7ae33b7c660d4edf9ad6f948c05c1951489270e2b69970cc6dd78b1a3947026"
     },
     {
       "path": "plugins/ia/scripts/lib/method-position.mjs",
@@ -1253,7 +1253,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/pin.mjs",
-      "sha256": "5a182fe84676da94f3f15b64e65bf30a50e311b628d0e6d6a8d9901fa61d8b41"
+      "sha256": "4a58661adad3a67a7c8aa403c95f2eaf1e23de651b0498a38f024354cb561f34"
     },
     {
       "path": "plugins/ia/scripts/lib/qualified-resolve.mjs",
