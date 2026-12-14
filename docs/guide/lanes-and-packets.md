@@ -170,7 +170,7 @@ stateDiagram-v2
   Refused: IA-CORE-REBIND-REQUIRED
 ```
 
-<sub>📎 Source: `plugins/ia/scripts/lib/pin.mjs` (format 3) and step 3 of `resolve.mjs`. One task holds one version per kit. A pin belongs to one workspace: reading it from another root is refused (`IA-CORE-RUN-MISMATCH`).</sub>
+<sub>📎 Source: `plugins/ia/scripts/lib/pin.mjs` (format 3) and step 3 of `resolve.mjs`. One task holds one version per kit. A pin belongs to one workspace directory: reading or replacing it from another one is refused (`IA-CORE-RUN-MISMATCH`), even when the two paths differ only by case.</sub>
 
 </details>
 

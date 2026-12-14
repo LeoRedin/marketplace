@@ -37,7 +37,7 @@
     },
     {
       "path": "plugins/ia/README.md",
-      "sha256": "e6aa83da28a0eb3082e7fad629dae009651bd9d90f211b33934381008c18abc5"
+      "sha256": "831e3d7db89394f7b53b1417bb842a6f1a2c2652872bb32903d0fc0043f5ad91"
     },
     {
       "path": "plugins/ia/agents/checker.md",
@@ -1253,7 +1253,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/pin.mjs",
-      "sha256": "077b518aa74df477c5522d5efd51f05c927a6dadc6e0f54ae6deb1714f707820"
+      "sha256": "01a7bc67fed73c3b39ee9268609e797931dfb6fe5bf72e4cfd4c118d018d0791"
     },
     {
       "path": "plugins/ia/scripts/lib/qualified-resolve.mjs",
@@ -1281,7 +1281,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/workspace.mjs",
-      "sha256": "4035685afac180ca968a0aa3f2cbdfe241d7ae0b7b119c382ee0f5f465090544"
+      "sha256": "5204deea20acfe73f86686ef78cfeca9cb64c787820105662acca8840d5fb836"
     },
     {
       "path": "plugins/ia/scripts/method-advise.mjs",

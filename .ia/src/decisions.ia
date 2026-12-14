@@ -757,3 +757,21 @@
     rationale "One exact CLI keeps every packed archive reproducible. 3.11.1 is a patch over 3.11.0 (position reads claimants at the key's phase; dependency and compiler moves with byte-identical emitted JavaScript). Its SLSA provenance matches tag v3.11.1 (c511d5f4). It supersedes public-cli-3-11-0, which no plugin release shipped."
   relationships
     supersedes @decision public-cli-3-11-0
+
+# The owner of a task pin (2026-12-14).
+
+@decision public-pin-owner-identity
+  meaning
+    says "A task pin belongs to one workspace directory, compared by physical identity on read and on write, and its history files are only ever whole."
+  work
+    title "Test a task pin's owner by physical identity"
+    status made
+    owner "InventArch maintainers"
+    start "2026-12-14"
+    ended "2026-12-14"
+    source "docs/decisions.md"
+  decision
+    question "When is a task pin this workspace's own, and how is a superseded revision kept?"
+    decider "The merge of the pull request that adds this record, reviewed by a code owner"
+    choice "A task pin belongs to one workspace directory. plugins/ia/scripts/lib/pin.mjs compares the pinned root with the workspace by device and inode, or by the exact real path where the volume reports no inode, never by a folded spelling, when it reads a pin and again under the lock before it replaces one; a mismatch is IA-CORE-RUN-MISMATCH and writes nothing. A superseded revision is staged, read back and renamed, so binding.<n>.json only ever holds a whole revision. The lock is never taken over: its refusal names the folder, and the operator removes it once no resolver is running. Pin format 3 and the <project>/<task> layout do not change."
+    rationale "Folding case treats two directories as one on a case-sensitive volume, and a check on read alone lets a writer replace a pin whose owner changed after the read. A history file written under its final name can stay short after a crash and then refuse every retry. The age of a lock does not show that its writer died."

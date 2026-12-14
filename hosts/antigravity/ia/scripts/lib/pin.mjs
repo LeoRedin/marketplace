@@ -17,10 +17,12 @@
 // runs and sessions attach to an explicit revision, which the packet's
 // binding.revision names. A format 1 pin (one kit and capability) is read as
 // format 3 with its one key; legacy execution still requires explicit rebind.
-// A pin belongs to one workspace: one read for another root is refused.
+// A pin belongs to one workspace directory: reading or replacing one for another
+// directory is refused, however alike the two paths are spelled.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { iaHome } from './home.mjs';
+import { sameWorkspace } from './workspace.mjs';
 
 export const PIN_FORMAT = 3;
 
@@ -41,7 +43,10 @@ export function pinRootFor({ env = process.env, project, task, run, home } = {})
   return join(home ? join(home, '.ia') : iaHome(env), 'work-v1', project, task);
 }
 
-const same = (a, b) => resolve(a).replace(/\\/g, '/').toLowerCase() === resolve(b).replace(/\\/g, '/').toLowerCase();
+// The owner test of every read and write.
+function requireOwner(path, pinnedRoot, workspaceRoot) {
+  if (!sameWorkspace(pinnedRoot, workspaceRoot)) throw new PinError(`${path} binds a task in ${pinnedRoot}, not in ${workspaceRoot}: a task belongs to one repository; use that repository or another task folder`, 'IA-CORE-RUN-MISMATCH', { pinnedRoot });
+}
 
 // A format 1 pin as format 3: its one kit, and its one key from its intent.
 function upgrade(pin) {
@@ -63,8 +68,25 @@ export function readPin(pinRoot, workspaceRoot) {
   const shaped = pin.format === PIN_FORMAT && pin.workspace?.root && pin.kits && typeof pin.kits === 'object' && pin.keys && typeof pin.keys === 'object'
     && Object.values(pin.keys).every(k => k && typeof k.kit === 'string' && typeof k.capability === 'string' && pin.kits[k.kit]);
   if (!shaped) throw new PinError(`${path} is not a format ${PIN_FORMAT} task binding (nor a format 1 one)`, 'IA-CORE-PIN-MALFORMED');
-  if (!same(pin.workspace.root, workspaceRoot)) throw new PinError(`${path} binds a task in ${pin.workspace.root}, not in ${workspaceRoot}: a task belongs to one repository; use that repository or another task folder`, 'IA-CORE-RUN-MISMATCH', { pinnedRoot: pin.workspace.root });
+  requireOwner(path, pin.workspace.root, workspaceRoot);
   return { ...pin, path };
+}
+
+// Keeps `bytes` as binding.<revision>.json. They are staged, read back and
+// renamed, so the final name only ever holds a whole revision; one that is
+// already there must hold the same bytes.
+function publishHistory(pinRoot, revision, bytes) {
+  const history = join(pinRoot, `binding.${revision}.json`);
+  if (existsSync(history)) {
+    if (!readFileSync(history).equals(bytes)) throw new PinError('task pin history already contains different bytes', 'IA-CORE-PIN-CONFLICT');
+    return;
+  }
+  const staged = join(pinRoot, `.binding.${revision}.${process.pid}-${Date.now()}.tmp`);
+  try {
+    writeFileSync(staged, bytes, { flag: 'wx' });
+    if (!readFileSync(staged).equals(bytes)) throw new PinError(`${staged} does not hold the bytes written to it`, 'IA-CORE-PIN-CONFLICT');
+    renameSync(staged, history);
+  } finally { rmSync(staged, { force: true }); }
 }
 
 // Writes the next revision; the previous current file is kept as binding.<n>.json.
@@ -76,24 +98,20 @@ export function writePin(pinRoot, record, previous) {
   for (;;) {
     try { mkdirSync(lock); break; } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      if (Date.now() >= deadline) throw new PinError('task pin is locked; retry after its writer completes', 'IA-CORE-PIN-CONFLICT');
+      if (Date.now() >= deadline) throw new PinError(`task pin is locked at ${lock}; remove that folder if no resolver is running`, 'IA-CORE-PIN-CONFLICT');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
   }
   const temporary = join(pinRoot, `.binding-${process.pid}-${Date.now()}.tmp`);
   try {
-    const currentBytes = existsSync(path) ? readFileSync(path, 'utf8') : null;
-    const current = currentBytes ? JSON.parse(currentBytes) : null;
+    const currentBytes = existsSync(path) ? readFileSync(path) : null;
+    const current = currentBytes ? JSON.parse(currentBytes.toString('utf8')) : null;
+    if (current) requireOwner(path, current.workspace?.root, record.workspace.root);
     if ((current?.revision ?? null) !== (previous?.revision ?? null)) throw new PinError('task pin changed during resolution; resolve again against the current revision', 'IA-CORE-PIN-CONFLICT');
     const revision = (previous?.revision ?? 0) + 1;
     const pin = { format: PIN_FORMAT, revision, ...record, createdAt: new Date().toISOString(), supersedes: previous ? previous.revision : null };
     writeFileSync(temporary, JSON.stringify(pin, null, 2) + '\n', { flag: 'wx' });
-    if (previous) {
-      const history = join(pinRoot, `binding.${previous.revision}.json`);
-      if (existsSync(history)) {
-        if (readFileSync(history, 'utf8') !== currentBytes) throw new PinError('task pin history already contains different bytes', 'IA-CORE-PIN-CONFLICT');
-      } else writeFileSync(history, currentBytes, { flag: 'wx' });
-    }
+    if (previous) publishHistory(pinRoot, previous.revision, currentBytes);
     renameSync(temporary, path);
     return { ...pin, path };
   } finally {

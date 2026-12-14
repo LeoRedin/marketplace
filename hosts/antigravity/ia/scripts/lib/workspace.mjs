@@ -1,7 +1,7 @@
 // Shared by the entry scripts: the IA workspace that holds a folder, the scope
 // key an entry point's activity states to `ia position`, and a small argv
 // parser (long options only, no shell, no free text).
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 export class UsageError extends Error {
@@ -19,6 +19,21 @@ export function findWorkspace(from) {
     dir = parent;
   }
   return null;
+}
+
+// Whether two paths are one existing directory: the same device and inode, or,
+// where the volume reports no inode (0 or all ones), the same exact real path.
+// Case is never folded; a path that is missing, unreadable or no directory is
+// the same as nothing. `probe` is injectable for tests.
+const NO_INODE = [0n, 2n ** 64n - 1n];
+export function sameWorkspace(a, b, probe = { real: realpathSync.native, stat: path => statSync(path, { bigint: true }) }) {
+  try {
+    const left = probe.real(a), right = probe.real(b);
+    const l = probe.stat(left), r = probe.stat(right);
+    if (!l.isDirectory() || !r.isDirectory()) return false;
+    if (NO_INODE.includes(l.ino) || NO_INODE.includes(r.ino)) return left === right;
+    return l.dev === r.dev && l.ino === r.ino;
+  } catch { return false; }
 }
 
 // The scope key each entry point's activity states to `ia position`. The

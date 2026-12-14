@@ -122,3 +122,9 @@ The ia-method kit now ships `onwrite.json` and `handlers.json`, and the ia plugi
 | Choice | Standing | Record |
 |---|---|---|
 | **Pin @inventarch/cli 3.11.1.** Exactly @inventarch/cli 3.11.1 and @inventarch/mcp-door 3.11.1, in one release. The kits stay locked on inventarch/language 3.2.0 (archive `7b36e4b4`), which the 3.11.1 CLI carries with every published 3.x base (3.0.0 to 3.4.0), and each kit declares inventarch/language ^3.0.0, the minimum `ia floor --verify` proves. | Operator ruling; made; supersedes public-cli-3-11-0 | `public-cli-3-11-1` |
+
+## The owner of a task pin (2026-12-14)
+
+| Choice | Standing | Record |
+|---|---|---|
+| **A task pin belongs to one workspace directory.** `plugins/ia/scripts/lib/pin.mjs` compares the pinned root with the workspace by device and inode, or by the exact real path where the volume reports no inode, never by a folded spelling, when it reads a pin and again under the lock before it replaces one; a mismatch is `IA-CORE-RUN-MISMATCH` and writes nothing. A superseded revision is staged, read back and renamed, so `binding.<n>.json` only ever holds a whole revision. The lock is never taken over: its refusal names the folder, and the operator removes it once no resolver is running. Pin format 3 and the `<project>/<task>` layout do not change. | Made by the merge of the pull request that adds this record, reviewed by a code owner | `public-pin-owner-identity` |
