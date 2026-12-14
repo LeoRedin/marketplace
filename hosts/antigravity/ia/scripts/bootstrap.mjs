@@ -233,9 +233,12 @@ export function pinSummary(root, env = process.env, plugin = null) {
   const { project, task, pin } = found;
   const keys = Object.entries(pin.keys).map(([key, row]) => `${key} -> ${row.kit}@${pin.kits[row.kit]?.version ?? '?'} ${row.capability}`).join('; ');
   const where = project ? `--project ${project} --task ${task}` : 'IA_CORE_RUN_ROOT';
-  // The door takes a task only and derives the project, so it cannot read a pin under a project a resolver caller chose.
-  const door = !project || Object.values(doorProjects(root)).includes(project) ? `ia_method {key${project ? `, task: "${task}"` : ''}} through the ia door, or ` : '';
-  const again = `If the method's packet was lost in compaction, resolve the same key again for this task: ${door}node "${plugin ?? '<plugin>'}/scripts/resolve.mjs" --entry <lane> --activity <activity> ${where} --json; the pin keeps the same method.`;
+  // The door takes a task and derives the project from the root. Which door runs is not known here, and only some read a
+  // keyed pin, so ia_method is offered for the folder-name project alone (shown only when the task has no keyed pin).
+  const door = !project ? 'ia_method {key} through the ia door, or '
+    : project === doorProjects(root).named ? `ia_method {key, task: "${task}"} with root ${JSON.stringify(root)} through the ia door, or ` : '';
+  const at = door ? '' : ` (pin file ${pin.path})`;
+  const again = `If the method's packet was lost in compaction, resolve the same key again for this task: ${door}node "${plugin ?? '<plugin>'}/scripts/resolve.mjs" --entry <lane> --activity <activity> ${where} --json; the pin keeps the same method${at}.`;
   const head = `Current task pin (${project ? `${project}/${task}` : where}, revision ${pin.revision}): `;
   return fit(head + keys, Math.max(0, PIN_LIMIT - again.length - 1), ' ...') + '\n' + again;
 }

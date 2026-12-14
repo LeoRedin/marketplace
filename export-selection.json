@@ -37,7 +37,7 @@
     },
     {
       "path": "plugins/ia/README.md",
-      "sha256": "fbbb5aa66ffab552cc44bff7ba59033ea531f5b5d7198add9a15bdf880bb892c"
+      "sha256": "25626a173562546ff0150673b657f37b4df2dc35fedb5d861cb7ea1a38955bc0"
     },
     {
       "path": "plugins/ia/agents/checker.md",
@@ -1097,7 +1097,7 @@
     },
     {
       "path": "plugins/ia/scripts/bootstrap.mjs",
-      "sha256": "ce0374b0dc5a8cd815ef66c724cb5f3e879509143ab552f51c3d6e2f9a964d34"
+      "sha256": "a37ec4a53f1ec14320719d57d68305626bc93dbf5a2a933b44d1296c745d62fa"
     },
     {
       "path": "plugins/ia/scripts/ceiling.mjs",

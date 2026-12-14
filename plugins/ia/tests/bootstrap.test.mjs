@@ -108,7 +108,7 @@ test('after a compaction it re-injects the current task pin, the one written las
   assert.doesNotMatch(startup.json.hookSpecificOutput.additionalContext, /Current task pin/, 'only a compaction re-injects the pin');
 });
 
-test('it names the project a pin sits under: a workspace-keyed pin wins over the folder-name one of its task, and ia_method is offered only for a pin the door reads', t => {
+test('it names the project a pin sits under: a workspace-keyed pin wins over the folder-name one of its task, and ia_method is offered only for the folder-name one', t => {
   const dir = sandbox(t, 'ia-core-boot-'), repo = makeRepo(join(dir, 'repo')), home = join(dir, 'home'), env = { IA_HOME: home };
   const keyed = `repo-${createHash('sha256').update(repo).digest('hex').slice(0, 16)}`;
   const pin = (project, task, day) => {
@@ -121,7 +121,8 @@ test('it names the project a pin sits under: a workspace-keyed pin wins over the
   assert.equal(currentPin(repo, env).project, 'repo', 'a folder-name pin alone is current');
   pin(keyed, 'one', '2026-10-01');
   assert.equal(currentPin(repo, env).project, keyed, 'the keyed pin wins for its task, though the other was written later');
-  assert.match(pinSummary(repo, env), new RegExp(`ia_method \\{key, task: "one"\\}.* --project ${keyed} --task one --json`));
+  assert.match(pinSummary(repo, env), new RegExp(` --project ${keyed} --task one --json`));
+  assert.doesNotMatch(pinSummary(repo, env), /ia_method/, 'not every door reads a keyed pin');
   pin('repo', 'two', '2026-10-02');
   assert.deepEqual([currentPin(repo, env).project, currentPin(repo, env).task], ['repo', 'two'], 'it wins for its own task only');
   pin('own-name', 'one', '2026-10-04');
