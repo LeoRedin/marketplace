@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readPin, writePin } from '../scripts/lib/pin.mjs';
+import { doorProjects, readPin, writePin } from '../scripts/lib/pin.mjs';
 import { sameWorkspace } from '../scripts/lib/workspace.mjs';
 import { sandbox } from './helpers/fixtures.mjs';
 
@@ -190,4 +190,13 @@ test('an abandoned lock refuses by its path, is never taken over, and removing i
   assert.deepEqual(readdirSync(pinRoot), ['.binding.lock']);
   rmSync(lock, { recursive: true });
   assert.equal(writePin(pinRoot, record(at('proj'))).revision, 1);
+});
+
+test('doorProjects names the folder-name project and the workspace-keyed one, each at most 128 characters', () => {
+  assert.deepEqual(doorProjects('/a/proj'), { named: 'proj', keyed: 'proj-fae85d11e989f8db' });
+  assert.notEqual(doorProjects('/b/proj').keyed, doorProjects('/a/proj').keyed);
+  assert.equal(doorProjects('/a/.my repo').named, 'my-repo');
+  assert.equal(doorProjects('/a/...').named, 'workspace');
+  const { named, keyed } = doorProjects(`/a/${'x'.repeat(200)}`);
+  assert.deepEqual([named.length, keyed.length], [128, 128]);
 });

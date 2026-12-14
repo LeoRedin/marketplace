@@ -19,8 +19,9 @@
 // format 3 with its one key; legacy execution still requires explicit rebind.
 // A pin belongs to one workspace directory: reading or replacing one for another
 // directory is refused, however alike the two paths are spelled.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { iaHome } from './home.mjs';
 import { sameWorkspace } from './workspace.mjs';
 
@@ -41,6 +42,15 @@ export function pinRootFor({ env = process.env, project, task, run, home } = {})
   if (!project && !task) return null;
   if (!project || !task) throw new PinError('a task binding needs --project and --task together (or IA_CORE_RUN_ROOT); --run only names the run that attaches', 'IA-CORE-USAGE');
   return join(home ? join(home, '.ia') : iaHome(env), 'work-v1', project, task);
+}
+
+// The projects a door, which takes a task only, derives from a workspace's real
+// path: its folder name as a slug, or, in a door that keys pins by workspace,
+// that slug and the first 16 hex of the path's SHA-256. The resolver derives
+// none: its caller names --project.
+export function doorProjects(workspaceRoot) {
+  const named = basename(workspaceRoot).replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 128) || 'workspace';
+  return { named, keyed: `${named.slice(0, 111)}-${createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 16)}` };
 }
 
 // The owner test of every read and write.

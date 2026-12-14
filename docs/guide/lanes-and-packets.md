@@ -153,7 +153,7 @@ The activity sets which shape and phase the position is read at. `--shape` and `
 
 ## Task pins
 
-A pin keeps a task on the same method across runs and sessions. It is written only when the resolve names a task (`--project` and `--task`, or `IA_CORE_RUN_ROOT`), under `<IA home>/work-v1/<project>/<task>/binding.json`. Each change writes a new revision and keeps the old one as `binding.<n>.json`.
+A pin keeps a task on the same method across runs and sessions. It is written only when the resolve names a task (`--project` and `--task`, or `IA_CORE_RUN_ROOT`), under `<IA home>/work-v1/<project>/<task>/binding.json`. Each change writes a new revision and keeps the old one as `binding.<n>.json`. The door takes only a task and names the project itself; pass the `<project>` in its packet's `binding.pin.path` to the resolver to share that pin ([Task binding](../../plugins/ia/README.md)).
 
 <details>
 <summary>🔍 Show the detailed diagram</summary>

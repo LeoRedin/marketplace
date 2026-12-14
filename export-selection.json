@@ -37,7 +37,7 @@
     },
     {
       "path": "plugins/ia/README.md",
-      "sha256": "831e3d7db89394f7b53b1417bb842a6f1a2c2652872bb32903d0fc0043f5ad91"
+      "sha256": "fbbb5aa66ffab552cc44bff7ba59033ea531f5b5d7198add9a15bdf880bb892c"
     },
     {
       "path": "plugins/ia/agents/checker.md",
@@ -1097,7 +1097,7 @@
     },
     {
       "path": "plugins/ia/scripts/bootstrap.mjs",
-      "sha256": "cc80ebe045a08753687e4f96594f9dac47fc311059c0921cec6d8f57e4ffeef7"
+      "sha256": "ce0374b0dc5a8cd815ef66c724cb5f3e879509143ab552f51c3d6e2f9a964d34"
     },
     {
       "path": "plugins/ia/scripts/ceiling.mjs",
@@ -1253,7 +1253,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/pin.mjs",
-      "sha256": "01a7bc67fed73c3b39ee9268609e797931dfb6fe5bf72e4cfd4c118d018d0791"
+      "sha256": "4217ba2df6c9b512731d850c57b20c189aace6d08dda2b182d2eea85e904d2a5"
     },
     {
       "path": "plugins/ia/scripts/lib/qualified-resolve.mjs",
