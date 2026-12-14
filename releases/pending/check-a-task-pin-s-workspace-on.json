@@ -2,7 +2,7 @@
   "format": "inventarch-marketplace.release-note.v1",
   "bump": "patch",
   "title": "Check a task pin's workspace on every read and write",
-  "summary": "The resolver accepts a task pin only when the pinned workspace is the same directory, on read and again before it writes. Two folders whose names differ only by case no longer share a pin, and a link to the workspace is accepted. An interrupted write no longer leaves a partial earlier revision that blocks later updates, and a held lock is refused with the folder to remove.",
+  "summary": "The resolver accepts a task pin only when the pinned workspace is the same directory, on read and again before it writes. Two folders whose names differ only by case no longer share a pin, and a link to the workspace is accepted. A qualified rebind, a qualified check and `kit.mjs repin` apply the same test. An interrupted write no longer leaves a partial earlier revision that blocks later updates, and a held lock is refused with the folder to remove.",
   "plugins": [
     "ia"
   ]

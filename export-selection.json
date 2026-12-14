@@ -1105,7 +1105,7 @@
     },
     {
       "path": "plugins/ia/scripts/check.mjs",
-      "sha256": "4c41b71efcfdd32e7a77cd0bc3c63e23f1d7d0d7c29857c92a95afa3fb7d2067"
+      "sha256": "aa31399beb13c8211e61ab0b9caedc1c020f03a9d91660f8e704e03f21c0d58d"
     },
     {
       "path": "plugins/ia/scripts/delegate.mjs",
@@ -1209,7 +1209,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/kit-ops.mjs",
-      "sha256": "8a4c947e7bee5a3740157486b9eae742b0c2aa3d3966464909e1de3122d42cab"
+      "sha256": "ef5e130a4ce9a49939f6cfb5ba112f291660c17e7d3ff5f0ea5a4810a5273f13"
     },
     {
       "path": "plugins/ia/scripts/lib/kit.mjs",
@@ -1217,7 +1217,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/method-check.mjs",
-      "sha256": "1636b680d128f6bf1db0fd7533fc3263a3d0572974d719ba125c9ac20a72763c"
+      "sha256": "eda29435fd9b6b3f3009488ad7a45d6347817beecc039f17feb02e5e8ace3edc"
     },
     {
       "path": "plugins/ia/scripts/lib/method-closure.mjs",
@@ -1233,7 +1233,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/method-pin.mjs",
-      "sha256": "54bb51755ace22c94c1afa52a6242fad511422f0e3df875d09bd62d06a5ca83c"
+      "sha256": "f8a413b313f99beaa7e0ee5a9d05c9fcc3d421e9a1b685bd7d2c0a9a4b685880"
     },
     {
       "path": "plugins/ia/scripts/lib/method-position.mjs",
@@ -1253,11 +1253,11 @@
     },
     {
       "path": "plugins/ia/scripts/lib/pin.mjs",
-      "sha256": "4217ba2df6c9b512731d850c57b20c189aace6d08dda2b182d2eea85e904d2a5"
+      "sha256": "5a182fe84676da94f3f15b64e65bf30a50e311b628d0e6d6a8d9901fa61d8b41"
     },
     {
       "path": "plugins/ia/scripts/lib/qualified-resolve.mjs",
-      "sha256": "7ad5ad049fc113afa29fcfdf8074965a2e56fbf6fba47a53df9a6d29f93e275a"
+      "sha256": "6747cf151a3e2a48971448107eba46fff3cde05dca1288e2084a65f300562d16"
     },
     {
       "path": "plugins/ia/scripts/lib/records.mjs",

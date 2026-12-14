@@ -53,8 +53,8 @@ export function doorProjects(workspaceRoot) {
   return { named, keyed: `${named.slice(0, 111)}-${createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 16)}` };
 }
 
-// The owner test of every read and write.
-function requireOwner(path, pinnedRoot, workspaceRoot) {
+// The owner test of every read and write, of a method pin (lib/method-pin.mjs) too.
+export function requireOwner(path, pinnedRoot, workspaceRoot) {
   if (!sameWorkspace(pinnedRoot, workspaceRoot)) throw new PinError(`${path} binds a task in ${pinnedRoot}, not in ${workspaceRoot}: a task belongs to one repository; use that repository or another task folder`, 'IA-CORE-RUN-MISMATCH', { pinnedRoot });
 }
 
