@@ -9,7 +9,7 @@ export class UsageError extends Error {
 }
 
 // The nearest folder at or above `from` that holds .ia/src or whose .ia is a link (even one with nothing behind it), or
-// null. Every script finds its workspace here.
+// null, looking at `from` and the folders above it, 64 at most. The scripts that call it find their workspace here.
 export function findWorkspace(from) {
   let dir = resolve(from);
   try { dir = realpathSync.native(dir); } catch { /* keep the given path */ }
