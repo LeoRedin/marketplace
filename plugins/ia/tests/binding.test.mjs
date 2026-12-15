@@ -349,7 +349,7 @@ test('a .ia swapped for a link once the writer holds it gets no file: the file i
     }
     assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-UNSAFE', `${where}: ${refused?.message}`);
     assert.equal(readFileSync(join(aside, 'bindings.json'), 'utf8'), held, existing ? 'the sidecar in the .ia checked is left as it was' : 'the new file is created, empty, in the .ia checked');
-    assert.match(refused.message, existing ? /\(it changed while it was opened\)/ : /\(it changed while it was created: nothing was written, and an empty file may be left in the \.ia it checked\)/, where);
+    assert.match(refused.message, existing ? /\(it changed while it was opened\)/ : /\(it changed while it was created: nothing was written, and the empty file it created is not removed\)/, where);
   }
 });
 

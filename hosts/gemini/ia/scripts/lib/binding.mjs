@@ -259,12 +259,13 @@ export function writeBindings(root, data) {
   if (readAs === null && existing !== null) throw changed('was written since');
   if (readAs !== null && existing === null) throw changed('was removed since');
   if (readAs !== null && !sameAsRead(existing, readAs, unsafe)) throw changed('changed since');
-  // Node has no openat, so the .ia checked becomes the working folder, which the process holds by identity rather than
-  // by name, and the file is opened, or created, by its name there: a .ia replaced after the checks below cannot take
-  // the file elsewhere. The folder entered must be the .ia looked at, still at its name, in the workspace root, before
-  // anything is opened. The section is synchronous, and the commands that write the sidecar run nothing asynchronous;
-  // the previous working folder is restored after it. On Windows, Node opens a relative name through the working
-  // folder's path, so there these checks are by name.
+  // Node has no openat, so the .ia checked becomes the working folder and the file is opened, or created, by its name
+  // there. The folder entered must be the .ia looked at, still at its name, in the workspace root, before anything is
+  // opened. On Linux and macOS the process holds its working folder by identity, so the file is created in the folder
+  // entered, and a link put at .ia after these checks cannot take it elsewhere. On Windows, Node opens a relative name
+  // through the working folder's path, so a change of where that path leads after these checks remains a limit there.
+  // The section is synchronous, and the commands that write the sidecar run nothing asynchronous; the previous working
+  // folder is restored after it.
   let back;
   try { back = process.cwd(); } catch (error) { throw unsafe(`the working folder cannot be read: ${reasonOf(error)}`); }
   try { process.chdir(folder); } catch (error) { throw unsafe(`.ia cannot be entered: ${reasonOf(error)}`); }
@@ -278,12 +279,11 @@ export function writeBindings(root, data) {
     try {
       try {
         // Before a byte is written, the file opened must be the one its name holds, and .ia the folder looked at. A new
-        // sidecar is created empty, in the .ia checked, and a refusal here leaves it as it is: removing it by name could
-        // remove another file.
+        // sidecar is created empty, and a refusal here leaves it as it is: removing it by name could remove another file.
         const opened = fstatSync(fd, { bigint: true }), now = lstatOrNull(path), folderNow = lstatOrNull(folder);
         if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now, unsafe) || (existing !== null && !same(opened, existing, unsafe))
           || !stillFolder(folderNow, made, unsafe))
-          throw unsafe(existing === null ? 'it changed while it was created: nothing was written, and an empty file may be left in the .ia it checked' : 'it changed while it was opened');
+          throw unsafe(existing === null ? 'it changed while it was created: nothing was written, and the empty file it created is not removed' : 'it changed while it was opened');
         // The same file may have been written in place since the look above, by another command: the opened file must
         // still be the sidecar as this command read it.
         if (readAs !== null && !sameAsRead(opened, readAs, unsafe)) throw changed('changed since');
