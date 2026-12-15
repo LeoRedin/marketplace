@@ -61,12 +61,42 @@ test('the copy keeps explicit adopted source trees and their pins, and ignores q
   assert.ok(!existsSync(join(scratch, '.ia', 'work')), '.ia/work is never copied');
 });
 
-test('a bindings file that is a second name for another file is refused, not copied as an ordinary file', t => {
+test('the copy takes the bindings file only as the plugin reads it: its verified bytes, and nothing the reader refuses', t => {
   const { parent, root, scratch } = fixture(t);
-  writeFileSync(join(parent, 'outside.json'), JSON.stringify({ format: 1, bindings: {} }));
-  linkSync(join(parent, 'outside.json'), join(root, '.ia', 'bindings.json'));
-  assert.throws(() => copyWorkspace(root, scratch), /bindings/);
-  assert.ok(!existsSync(join(scratch, '.ia', 'bindings.json')));
+  const sidecar = join(root, '.ia', 'bindings.json');
+  const valid = JSON.stringify({ format: 1, bindings: { 'work.task': { kit: 'inventarch/a-kit', capability: 'a' } } });
+  writeFileSync(sidecar, valid);
+  copyWorkspace(root, scratch);
+  assert.equal(readFileSync(join(scratch, '.ia', 'bindings.json'), 'utf8'), valid);
+  // A second name for an outside file, under its own name or another case of it, is refused and not copied.
+  const folds = (() => { writeFileSync(join(parent, 'probe'), ''); try { return existsSync(join(parent, 'PROBE')); } finally { rmSync(join(parent, 'probe')); } })();
+  writeFileSync(join(parent, 'outside.json'), valid);
+  for (const [index, name] of ['bindings.json', ...(folds ? ['BINDINGS.JSON'] : [])].entries()) {
+    rmSync(sidecar, { force: true });
+    linkSync(join(parent, 'outside.json'), join(root, '.ia', name));
+    const target = join(parent, `copy-linked-${index}`);
+    mkdirSync(target);
+    assert.throws(() => copyWorkspace(root, target), e => e.code === 'IA-CORE-BINDINGS-UNSAFE', name);
+    // Refused before anything is copied: the copy is left empty.
+    assert.deepEqual(readdirSync(target), [], name);
+    rmSync(join(root, '.ia', name));
+  }
+  // A valid sidecar spelled in another case is the sidecar on a volume that folds case: copied once, as its bytes.
+  if (folds) {
+    rmSync(sidecar, { force: true });
+    writeFileSync(join(root, '.ia', 'BINDINGS.JSON'), valid);
+    mkdirSync(join(parent, 'copy-case'));
+    copyWorkspace(root, join(parent, 'copy-case'));
+    assert.equal(readFileSync(join(parent, 'copy-case', '.ia', 'bindings.json'), 'utf8'), valid);
+    rmSync(join(root, '.ia', 'BINDINGS.JSON'));
+  }
+  // More than the reader holds, or bytes that are not exact UTF-8, are refused too.
+  writeFileSync(sidecar, valid + ' '.repeat(4 * 1024 * 1024));
+  mkdirSync(join(parent, 'copy-big'));
+  assert.throws(() => copyWorkspace(root, join(parent, 'copy-big')), e => e.code === 'IA-CORE-BINDINGS-UNSAFE');
+  writeFileSync(sidecar, Buffer.concat([Buffer.from('{"format":1,"bindings":{},"x":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+  mkdirSync(join(parent, 'copy-bytes'));
+  assert.throws(() => copyWorkspace(root, join(parent, 'copy-bytes')), e => e.code === 'IA-CORE-BINDINGS-MALFORMED');
 });
 
 test('a nested destination and a traversing binding are refused before anything is copied', t => {

@@ -56,6 +56,20 @@ test('without a lock, --install seeds a language-only lock, restores it, install
   assert.equal((Array.isArray(bound) ? bound[0] : bound).kit, s.alpha.id);
 });
 
+test('--install refuses a binding the sidecar could not hold before it installs anything', t => {
+  const s = setup(t);
+  const repo = makeRepo(join(s.dir, 'repo'));
+  // A sidecar near the 4 MiB the plugin reads: the key the bind adds takes it past.
+  const filler = { format: 1, bindings: {} };
+  for (let i = 0; JSON.stringify(filler, null, 2).length < 4 * 1024 * 1024 - 200; i++) filler.bindings[`knowledge.k${i}`] = { kit: 'inventarch/filler-kit', capability: 'f'.repeat(64) };
+  writeFileSync(join(repo, '.ia', 'bindings.json'), JSON.stringify(filler, null, 2) + '\n');
+  const refused = s.kit('bind', s.alpha.id, repo, '--key', 'work.plan', '--capability', s.alpha.capability, '--install', '--apply');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stdout + refused.stderr, /IA-CORE-BINDINGS-UNSAFE/);
+  assert.deepEqual(s.calls(), [], 'nothing was installed');
+  assert.ok(!existsSync(join(repo, '.ia', 'distributions.lock.json')));
+});
+
 test('--install on a preview runs nothing and writes nothing, and lists the commands it would run', t => {
   const s = setup(t);
   const repo = makeRepo(join(s.dir, 'repo'));

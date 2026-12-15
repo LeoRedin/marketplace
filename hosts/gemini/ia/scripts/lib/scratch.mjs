@@ -14,9 +14,10 @@
 // (config/kits/<folder>/scripts/ -> ../../../../scripts/lib/scratch.mjs).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { readBindingsSource } from './binding.mjs';
 import { CliError, PINNED, resolveCli } from './cli.mjs';
 
 export const MIN_MAJOR = 3;
@@ -60,11 +61,11 @@ export function copyWorkspace(root, scratch) {
     const rel = relative(root, resolve(file));
     if (file === work || resolve(file).startsWith(work + sep)) return false;
     if (rel.split(sep).some(p => p === '.git' || p === 'node_modules')) return false;
+    // The bindings file, under any spelling a volume that folds case reads as it, is never copied as it lies: the copy
+    // takes only the bytes the plugin's reader admits (below).
+    if (rel.toLowerCase() === join('.ia', 'bindings.json')) return false;
     const entry = lstatSync(file);
     assert(!entry.isSymbolicLink(), 'source links or junctions require explicit native qualification');
-    // The bindings file is read only as a file of the workspace (lib/binding.mjs): a copy must not turn a second name
-    // for another file into an ordinary one.
-    assert(rel !== join('.ia', 'bindings.json') || entry.nlink === 1, 'the .ia/bindings.json file is a second name for another file; replace it with a regular file of the workspace');
     if (!entry.isDirectory()) {
       assert(entry.isFile() && entry.size <= 16 * 1024 * 1024, 'scratch input exceeds regular file bound');
       copiedFiles++; copiedBytes += entry.size;
@@ -74,7 +75,10 @@ export function copyWorkspace(root, scratch) {
     return true;
   } });
   assert(statSync(join(root, '.ia'), { throwIfNoEntry: false })?.isDirectory(), 'workspace has no .ia directory');
+  // Read before anything is copied, so a sidecar the reader refuses leaves the copy untouched.
+  const bindings = readBindingsSource(root);
   copy(join(root, '.ia'), join(scratch, '.ia'));
+  if (bindings) writeFileSync(join(scratch, '.ia', 'bindings.json'), bindings.bytes, { flag: 'wx' });
   const bindingFile = join(root, '.ia', 'workspace.json');
   const binding = existsSync(bindingFile) ? JSON.parse(readFileSync(bindingFile, 'utf8')) : undefined;
   if (binding) assert.equal(binding.version, 1, 'unsupported workspace source-binding version');

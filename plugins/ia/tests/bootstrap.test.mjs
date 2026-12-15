@@ -94,6 +94,20 @@ test('a sidecar the reader refuses is named with its code, and the hook does not
   assert.doesNotMatch(text, /no \.ia\/bindings\.json, so no method is bound/);
 });
 
+test('the refused sidecar is named with its code however many kits the lock installs', t => {
+  const dir = sandbox(t, 'ia-core-boot-');
+  const ids = Array.from({ length: 300 }, (_, i) => `inventarch/a-very-long-kit-identity-to-fill-the-payload-${i}`);
+  const repo = makeRepo(join(dir, 'repo'), { lock: { engine: '0.1.0', formatVersion: 1, packages: ids.map(id => ({ id, version: '0.1.0', archive: 'a'.repeat(64) })) } });
+  writeFileSync(join(dir, 'outside.json'), JSON.stringify({ format: 1, bindings: {} }));
+  linkSync(join(dir, 'outside.json'), join(repo, '.ia', 'bindings.json'));
+  const env = envFor({ cli: join(dir, 'absent', 'main.js'), kitsDir: join(dir, 'kits'), temp: dir, extra: { IA_CORE_NO_NPX: '1' } });
+  const out = hook(repo, env);
+  assert.equal(out.status, 0, out.stderr);
+  const text = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(text.length <= LIMIT);
+  assert.match(text, /\.ia\/bindings\.json is refused \(IA-CORE-BINDINGS-UNSAFE\)/);
+});
+
 test('after a compaction it re-injects the current task pin, the one written last for this workspace', t => {
   const dir = sandbox(t, 'ia-core-boot-');
   const repo = makeRepo(join(dir, 'repo'));

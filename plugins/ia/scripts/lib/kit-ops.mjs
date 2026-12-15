@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, 
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ENTRIES, readBindings, writeBindings } from './binding.mjs';
+import { bindingsBytes, ENTRIES, readBindings, writeBindings } from './binding.mjs';
 import { adopt, declaredAssets, findKit, homeKitsDir, installedKits, installForBind, installRemedy, KitError, kitBindings, kitInstallation, kitChecks, kitDelivery, kitDependencies, listKits, readDescriptor, readReleases, releaseRecords, sourcesDigest } from './kit.mjs';
 import { kitHandlers } from './handlers.mjs';
 import { kitTrust } from './trust.mjs';
@@ -232,6 +232,13 @@ export function bindOp(ref, repo, { apply = false, key, capability, profile, ins
     keyed = { kit: kit.id, capability, ...(profile ? { profile } : {}) };
   }
   const data = readBindings(root) ?? empty();
+  // The bindings the command would write must fit the sidecar before anything is installed.
+  {
+    const proposed = { ...data, bindings: { ...data.bindings } };
+    if (keyed) proposed.bindings[key] = [keyed];
+    else for (const [k, binding] of Object.entries(recommend)) if (!(proposed.bindings[k] ?? []).length) proposed.bindings[k] = [binding];
+    bindingsBytes(root, proposed);
+  }
   let installation = null;
   if (kitInstallation(root, kit.id) === null) {
     if (!install) throw new KitError(`kit ${kit.id} is not installed by this repository's lock, so a binding to it could not run; ${installRemedy(kit.id, process.env, root)}`, 'IA-CORE-KIT-NOT-INSTALLED', { kit: kit.id });

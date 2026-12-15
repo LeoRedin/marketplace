@@ -2,7 +2,7 @@
   "format": "inventarch-marketplace.release-note.v1",
   "bump": "patch",
   "title": "Read the bindings file only as a file of the workspace",
-  "summary": "The ia plugin's scripts read `.ia/bindings.json` only as a file of the workspace, by the IA runtime's rules: a regular file with one name, reached through no link or junction (`.ia` included), of at most 4 MiB and exact UTF-8. Anything else is refused with `IA-CORE-BINDINGS-UNSAFE`, or `IA-CORE-BINDINGS-MALFORMED` for bytes or JSON of another shape, and binds nothing; a repository without the file is unchanged. The scripts write the file whole, to a new file renamed over the old one, so a link at the name is replaced rather than written through, and never write more than 4 MiB. The IA door the plugin runs applies the same rules once its pinned IA release carries them.",
+  "summary": "The ia plugin's scripts read `.ia/bindings.json` only as a file of the workspace, by the IA runtime's rules: a regular file with one name, reached through no link or junction (`.ia` included), of at most 4 MiB and exact UTF-8. Anything else is refused with `IA-CORE-BINDINGS-UNSAFE`, or `IA-CORE-BINDINGS-MALFORMED` for bytes or JSON of another shape, and binds nothing; a repository without the file is unchanged. Every command that writes the file reads it first and refuses such a file too; replace it with a regular file by hand. Writes go to a new file, with the access the old one had, renamed over it, and never hold more than 4 MiB. A workspace copied for a check takes only the bytes the reader admitted. The IA door the plugin runs applies the same rules once its pinned IA release carries them.",
   "plugins": [
     "ia"
   ]

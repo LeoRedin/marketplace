@@ -1097,7 +1097,7 @@
     },
     {
       "path": "plugins/ia/scripts/bootstrap.mjs",
-      "sha256": "9df1fa4526ce14a2fdc10bfbb7b7d0d03d49382e5f7921f907316b18ac1c9420"
+      "sha256": "d49ba8b27a9f901c080e42e7bff4218ff7b9451b7233378dbe4ffb20715ec522"
     },
     {
       "path": "plugins/ia/scripts/ceiling.mjs",
@@ -1149,7 +1149,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/binding.mjs",
-      "sha256": "075acd58d558f7950fb5420f2dc6c4dedd0b3d4af398824d77cc50f33e5459d8"
+      "sha256": "22f77dc4db2c6c3ddd73bc83d68b7ae25653df720a325922ab089708ea5dcaf9"
     },
     {
       "path": "plugins/ia/scripts/lib/ceiling.mjs",
@@ -1209,7 +1209,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/kit-ops.mjs",
-      "sha256": "8a4c947e7bee5a3740157486b9eae742b0c2aa3d3966464909e1de3122d42cab"
+      "sha256": "eeb661b578327760fdcbf7bb5c2b0ea51ef7991358235fde45adcc1cc7acc483"
     },
     {
       "path": "plugins/ia/scripts/lib/kit.mjs",
@@ -1217,7 +1217,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/method-check.mjs",
-      "sha256": "1636b680d128f6bf1db0fd7533fc3263a3d0572974d719ba125c9ac20a72763c"
+      "sha256": "cbc33ee47cf289c45220227490fbba975f48b9c07fdb49a751d17d3da5517c18"
     },
     {
       "path": "plugins/ia/scripts/lib/method-closure.mjs",
@@ -1273,7 +1273,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/scratch.mjs",
-      "sha256": "706f458425e06b42c2cef5a8dde26c2fa2be7f0454618c5c448606443fe62ad9"
+      "sha256": "6b85f857e3dc295690a755c0dee0a68cabf477bc298eb07e7a4e644b158e48c3"
     },
     {
       "path": "plugins/ia/scripts/lib/trust.mjs",

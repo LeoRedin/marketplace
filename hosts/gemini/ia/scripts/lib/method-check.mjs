@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, lstatSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { loadMethodClosure, loadQualifiedMethodClosure } from './method-closure.mjs';
@@ -46,7 +46,8 @@ export async function runMethodCheck({ input, activityKey, pinRoot, workspaceRoo
   const started = Date.now();
   const executionRoot = join(directory, 'subject');
   mkdirSync(executionRoot);
-  copyWorkspace(workspaceRoot, executionRoot);
+  // A copy the workspace refuses leaves no check folder behind: nothing in it is evidence.
+  try { copyWorkspace(workspaceRoot, executionRoot); } catch (error) { rmSync(directory, { recursive: true, force: true }); throw error; }
   const captured = await resolveConsumerSubject({ root: executionRoot, workspaceIdentity: pin.workspace.identity, importNative: runtime.importNative });
   if (captured.revision !== before.revision) fail('Consumer changed during execution snapshot capture');
   const snapshot = snapshotInventory(executionRoot);
