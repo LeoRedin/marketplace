@@ -1149,7 +1149,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/binding.mjs",
-      "sha256": "ded99c4bce5dea8e015c3a74e3f78b533fa4e4197167e9ee1561897d892339de"
+      "sha256": "ebda6517aa74cd82d40da32fbe19fd43a530bdc3b30000bbfe85d71e40a2fe61"
     },
     {
       "path": "plugins/ia/scripts/lib/ceiling.mjs",
@@ -1273,7 +1273,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/scratch.mjs",
-      "sha256": "7def48a65f111a9060e977c75ead3a7796dbcdb675d030f7f6cf2471e6793ec2"
+      "sha256": "880e999c59351269d30e12d3fa96f89f808c1edd79e4ea1df8a8b9dba3b463c3"
     },
     {
       "path": "plugins/ia/scripts/lib/trust.mjs",

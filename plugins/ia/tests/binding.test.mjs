@@ -92,6 +92,20 @@ const removeLink = at => {
 // Whether an open is of the sidecar: the reader opens it by its full path, the writer by its name in .ia, which it holds
 // as its working folder.
 const isSidecar = (path, sidecar) => path === sidecar || path === 'bindings.json';
+// The file at `at`, as a volume that reports `ino` as its inode would show it: every bigint stat of that file, by any
+// name or descriptor, carries `ino`; every other file's stats are as they are.
+function reportInode(t, at, ino) {
+  const real = fs.statSync(at, { bigint: true });
+  for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
+    const original = fs[name];
+    t.mock.method(fs, name, function (...args) {
+      const stats = original.apply(this, args);
+      if (typeof stats?.ino !== 'bigint' || stats.dev !== real.dev || stats.ino !== real.ino) return stats;
+      return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ino });
+    });
+  }
+  syncBuiltinESMExports();
+}
 
 test('the sidecar is read only as a file of the workspace: a second name, a folder, a linked .ia or more than 4 MiB refuse IA-CORE-BINDINGS-UNSAFE and bind nothing', t => {
   const dir = sandbox(t);
@@ -483,6 +497,30 @@ test('a command refuses to write over a sidecar another command wrote in place b
   assert.equal(statSync(sidecar).ino, inode, 'both commands wrote the same file');
   assert.deepEqual(readBindings(repo).bindings, { 'work.task': [A], 'knowledge.*': [A] }, "the second command's edit stays");
   assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-CHANGED' && /changed since this command read it: run the command again/.test(refused.message), refused?.message);
+});
+
+test('a volume that reports inode 0 or all ones cannot prove a file is the one looked at: the reader and the writer refuse it, and a large inode reads and writes as any other', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const held = readFileSync(sidecar, 'utf8');
+  // Node gives a bigint inode of all ones as -1n.
+  for (const ino of [0n, -1n]) {
+    const reported = new RegExp(`\\(the volume reports inode ${BigInt.asUintN(64, ino)}, so a file's identity cannot be proven\\)`);
+    reportInode(t, sidecar, ino);
+    try { assert.throws(() => readBindings(repo), unsafe(reported), `reader, inode ${ino}`); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    // The writer on its own: the command read the file where its volume gave it an identity.
+    const data = readThen(repo, { 'work.task': [B] });
+    reportInode(t, sidecar, ino);
+    try { assert.throws(() => writeBindings(repo, data), unsafe(reported), `writer, inode ${ino}`); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.equal(readFileSync(sidecar, 'utf8'), held, `inode ${ino}: the file is left as it was`);
+  }
+  // A large inode, which Node gives as a negative bigint, is an identity like any other.
+  reportInode(t, sidecar, -2n);
+  try {
+    writeBindings(repo, readThen(repo, { 'work.task': [B] }));
+    assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] });
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });
 
 test('the reader refuses a file whose opened size is past the bound before it allocates or reads a byte', t => {

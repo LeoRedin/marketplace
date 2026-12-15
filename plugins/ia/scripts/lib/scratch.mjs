@@ -89,7 +89,8 @@ export function copyWorkspace(root, scratch) {
     // filled. Anything else is refused: the sidecar replaced or added since it was read, or another file whose name
     // differs from it only in case, which a copy on a volume that folds case would read as the sidecar.
     if (dirname(rel) === '.ia' && basename(rel).toLowerCase() === 'bindings.json') {
-      const admitted = bindings !== null && !sidecarCopied && sameAsRead(lstatSync(file, { bigint: true }), bindings.stat);
+      const unproven = why => new BindingError(`${file} cannot be checked against the bindings file this copy read (${why})`, 'IA-CORE-BINDINGS-UNSAFE');
+      const admitted = bindings !== null && !sidecarCopied && sameAsRead(lstatSync(file, { bigint: true }), bindings.stat, unproven);
       if (!admitted)
         throw new BindingError(`${file} is not the bindings file this copy read (${basename(rel) === 'bindings.json' ? 'it changed while the workspace was copied' : 'its name differs from the bindings file only in case'}): copy the workspace again${basename(rel) === 'bindings.json' ? '' : ' once it is renamed'}`, 'IA-CORE-BINDINGS-UNSAFE');
       const at = join(scratch, '.ia', 'bindings.json');
