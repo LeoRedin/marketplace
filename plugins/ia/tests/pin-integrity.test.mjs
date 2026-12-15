@@ -73,6 +73,7 @@ test('sameWorkspace compares directories, never spellings', () => {
     '/b/Proj': { real: '/b/Proj', ino: 8n }, '/b/proj': { real: '/b/proj', ino: 9n }, '/other/proj': { real: '/other/proj', dev: 2n, ino: 7n },
     '/file': { real: '/file', ino: 7n, file: true }, '/unreadable': { real: '/unreadable', unreadable: true }, '/unresolved': { ino: 7n },
     '/zero/x': { real: '/zero/x', ino: 0n }, '/zero/link': { real: '/zero/x', ino: 0n }, '/zero/X': { real: '/zero/X', ino: 0n }, '/ones/x': { real: '/ones/x', ino: ones }, '/ones/y': { real: '/ones/y', ino: ones },
+    '/signed-ones/link': { real: '/ones/x', ino: -1n },
   });
   const same = (a, b) => sameWorkspace(a, b, probe);
   assert.equal(same('/a/proj', '/a/PROJ'), true, 'one directory under two spellings');
@@ -87,6 +88,9 @@ test('sameWorkspace compares directories, never spellings', () => {
   assert.equal(same('/zero/x', '/zero/link'), true, 'no inode: one exact real path');
   assert.equal(same('/zero/x', '/zero/X'), false, 'no inode: the real path is never folded');
   assert.equal(same('/ones/x', '/ones/y'), false, 'an all-ones inode is no identity');
+  const signedProbe = { ...probe, stat: path => ({ ...probe.stat(path), ino: -1n }) };
+  assert.equal(sameWorkspace('/signed-ones/link', '/ones/x', signedProbe), true, 'signed all-ones admits an exact real path');
+  assert.equal(sameWorkspace('/ones/x', '/ones/y', signedProbe), false, 'unavailable file identity requires the same canonical path');
   assert.equal(sameWorkspace(undefined, '/a/proj'), false);
 });
 

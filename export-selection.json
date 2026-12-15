@@ -1281,7 +1281,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/workspace.mjs",
-      "sha256": "5204deea20acfe73f86686ef78cfeca9cb64c787820105662acca8840d5fb836"
+      "sha256": "13dd3d0371c3511b2f93c41965cf245f14553ca39819eecb4bb76fcdd6edc98a"
     },
     {
       "path": "plugins/ia/scripts/method-advise.mjs",

@@ -25,13 +25,15 @@ export function findWorkspace(from) {
 // where the volume reports no inode (0 or all ones), the same exact real path.
 // Case is never folded; a path that is missing, unreadable or no directory is
 // the same as nothing. `probe` is injectable for tests.
-const NO_INODE = [0n, 2n ** 64n - 1n];
+const ALL_ONES = 2n ** 64n - 1n;
+// Node can report the all-ones sentinel as a signed 64-bit value.
+const noInode = ino => ino === 0n || BigInt.asUintN(64, ino) === ALL_ONES;
 export function sameWorkspace(a, b, probe = { real: realpathSync.native, stat: path => statSync(path, { bigint: true }) }) {
   try {
     const left = probe.real(a), right = probe.real(b);
     const l = probe.stat(left), r = probe.stat(right);
     if (!l.isDirectory() || !r.isDirectory()) return false;
-    if (NO_INODE.includes(l.ino) || NO_INODE.includes(r.ino)) return left === right;
+    if (noInode(l.ino) || noInode(r.ino)) return left === right;
     return l.dev === r.dev && l.ino === r.ino;
   } catch { return false; }
 }
