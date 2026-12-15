@@ -30,10 +30,14 @@ function inside(root, target) {
 }
 
 // An adopted source root named in .ia/workspace.json: a portable relative path
-// of real folders (no link or junction anywhere on the way) inside the workspace.
+// of real folders (no link or junction anywhere on the way) inside the workspace
+// and outside its .ia, under any case of that name, as the IA runtime requires:
+// on a volume that folds case .IA is .ia, and elsewhere a copy on a volume that
+// folds case would merge it into the copy's .ia.
 function boundDirectory(root, value) {
   assert(typeof value === 'string' && value && !isAbsolute(value) && !/^[A-Za-z]:|\\|\0/.test(value), 'source binding must use a portable relative path');
   assert(value.split('/').every(p => p && p !== '.' && p !== '..'), 'source binding contains traversal');
+  assert(value.split('/')[0].toLowerCase() !== '.ia', 'source binding must name a folder outside .ia: ' + value);
   let component = root;
   for (const part of value.split('/')) {
     component = join(component, part);
@@ -118,7 +122,7 @@ export function copyWorkspace(root, scratch) {
     assert(entry && typeof entry.id === 'string' && /^[a-f0-9]{64}$/.test(entry.revision), 'source binding needs id and exact revision');
     const source = boundDirectory(root, entry.path);
     roots.add(entry.path);
-    if (!source.startsWith(join(root, '.ia') + sep)) copy(source, resolve(scratch, entry.path));
+    copy(source, resolve(scratch, entry.path));
   }
   // Source discovery is .ia plus explicit bindings: composition.sources is
   // parsed by the framework membership consumer, and quoted prose is never a

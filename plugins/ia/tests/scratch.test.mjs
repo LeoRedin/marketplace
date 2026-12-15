@@ -154,6 +154,25 @@ test('a workspace whose .ia the process may only read is copied with its binding
   }
 });
 
+test('an adopted source root inside .ia, under any case of its name, is refused before it is copied, as the IA runtime refuses one', t => {
+  const { parent, root } = fixture(t);
+  writeFileSync(join(root, '.ia', 'bindings.json'), JSON.stringify({ format: 1, bindings: {} }));
+  mkdirSync(join(root, '.ia', 'work'));
+  writeFileSync(join(root, '.ia', 'work', 'state.json'), '{}');
+  mkdirSync(join(root, '.ia', 'vendor'));
+  const folds = (() => { writeFileSync(join(parent, 'probe'), ''); try { return existsSync(join(parent, 'PROBE')); } finally { rmSync(join(parent, 'probe')); } })();
+  // On a volume that folds case, .IA is .ia itself; on one that does not, it is a folder of its own, which a copy on a
+  // volume that folds case would merge into the copy's .ia.
+  if (!folds) mkdirSync(join(root, '.IA'));
+  for (const [index, path] of ['.IA', '.ia/vendor'].entries()) {
+    writeFileSync(join(root, '.ia', 'workspace.json'), JSON.stringify({ version: 1, adopted: [{ id: 'inner', path, revision: 'a'.repeat(64) }] }));
+    const target = join(parent, `copy-adopted-${index}`);
+    mkdirSync(target);
+    assert.throws(() => copyWorkspace(root, target), /source binding must name a folder outside \.ia: /, path);
+    assert.ok(!existsSync(join(target, '.ia', 'work')), `${path}: .ia/work is never copied`);
+  }
+});
+
 test('a nested destination and a traversing binding are refused before anything is copied', t => {
   const { root, scratch } = fixture(t);
   const nested = join(root, 'nested');

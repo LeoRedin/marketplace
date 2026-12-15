@@ -1273,7 +1273,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/scratch.mjs",
-      "sha256": "78f0a964b18f8235febe3dd41540e0c4241bc8848190b552aa47d10b67c1b0c9"
+      "sha256": "7def48a65f111a9060e977c75ead3a7796dbcdb675d030f7f6cf2471e6793ec2"
     },
     {
       "path": "plugins/ia/scripts/lib/trust.mjs",
