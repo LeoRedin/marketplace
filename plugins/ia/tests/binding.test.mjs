@@ -272,6 +272,31 @@ test('a write its checks refuse once the bytes are out says the file may already
   assert.deepEqual(JSON.parse(readFileSync(aside, 'utf8')).bindings, { 'work.task': B }, 'the file written holds the new bindings');
 });
 
+test('a check that throws once the bytes are out says the file may already hold the new bindings, with its cause, and a write that fails says its cause alone', t => {
+  const dir = sandbox(t);
+  const failing = makeRepo(join(dir, 'failing'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const failed = readThen(failing, { 'work.task': [B] });
+  t.mock.method(fs, 'writeSync', () => { throw Object.assign(new Error('write EIO'), { code: 'EIO' }); });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeBindings(failing, failed), e => unsafe(/\(it cannot be written: EIO\)/)(e) && !/may already hold/.test(e.message));
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const data = readThen(repo, { 'work.task': [B] });
+  const writer = fs.writeSync, stater = fs.fstatSync;
+  let wrote = false;
+  t.mock.method(fs, 'writeSync', function (...args) { wrote = true; return writer.apply(this, args); });
+  t.mock.method(fs, 'fstatSync', function (...args) {
+    if (wrote) throw Object.assign(new Error('fstat EIO'), { code: 'EIO' });
+    return stater.apply(this, args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeBindings(repo, data), unsafe(/\(it cannot be checked once written: EIO, and may already hold the new bindings\)/));
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] }, 'the file written holds the new bindings');
+});
+
 test('writeBindings looks at .ia again right after its open, so a .ia swapped for a link to an outside folder then gets no byte written there', t => {
   const dir = sandbox(t);
   for (const existing of [false, true]) {

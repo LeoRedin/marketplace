@@ -243,7 +243,7 @@ export function writeBindings(root, data) {
   if (readAs === null && existing !== null) throw changed('was written since');
   if (readAs !== null && existing === null) throw changed('was removed since');
   if (readAs !== null && !sameAsRead(existing, readAs)) throw changed('changed since');
-  let fd, closed = false;
+  let fd, closed = false, written = false;
   try { fd = openSync(path, existing === null ? CREATE_FLAGS : WRITE_FLAGS, 0o666); } catch (error) { throw unsafe(`it cannot be written: ${reasonOf(error)}`); }
   try {
     try {
@@ -261,12 +261,14 @@ export function writeBindings(root, data) {
       if (existing !== null) ftruncateSync(fd, 0);
       let count = 0;
       while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
+      written = true;
       const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder), rootAgain = statSync(root, { bigint: true });
       if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened)
         || !stillFolder(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written, and may already hold the new bindings');
     } catch (error) {
       if (error instanceof BindingError) throw error;
-      throw unsafe(`it cannot be written: ${reasonOf(error)}`);
+      // Once the bytes are out, a check that cannot be made leaves the file as written: the refusal says so, with its cause.
+      throw unsafe(written ? `it cannot be checked once written: ${reasonOf(error)}, and may already hold the new bindings` : `it cannot be written: ${reasonOf(error)}`);
     }
     closed = true;
     try { closeSync(fd); } catch (error) { throw unsafe(`it cannot be closed: ${reasonOf(error)}`); }
