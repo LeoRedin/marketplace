@@ -1149,7 +1149,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/binding.mjs",
-      "sha256": "ebda6517aa74cd82d40da32fbe19fd43a530bdc3b30000bbfe85d71e40a2fe61"
+      "sha256": "8dc2463de9e9bec2b9fa779d4a08469d4bb4507a86ab2dfec6d1e0ffbf2a9caa"
     },
     {
       "path": "plugins/ia/scripts/lib/ceiling.mjs",

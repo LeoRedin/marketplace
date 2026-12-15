@@ -292,8 +292,10 @@ export function writeBindings(root, data) {
         while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
         written = true;
         const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder), rootAgain = statSync(root, { bigint: true });
-        if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened, unsafe)
-          || !stillFolder(folderAgain, made, unsafe) || !same(rootAgain, rootStat, unsafe)) throw unsafe('it changed while it was written, and may already hold the new bindings');
+        // An identity these checks cannot prove is refused with its reason and, as the bytes are out, the same warning.
+        const late = why => unsafe(`${why}; it may already hold the new bindings`);
+        if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened, late)
+          || !stillFolder(folderAgain, made, late) || !same(rootAgain, rootStat, late)) throw unsafe('it changed while it was written, and may already hold the new bindings');
       } catch (error) {
         if (error instanceof BindingError) throw error;
         // Once the bytes are out, a check that cannot be made leaves the file as written: the refusal says so, with its cause.

@@ -93,14 +93,14 @@ const removeLink = at => {
 // as its working folder.
 const isSidecar = (path, sidecar) => path === sidecar || path === 'bindings.json';
 // The file at `at`, as a volume that reports `ino` as its inode would show it: every bigint stat of that file, by any
-// name or descriptor, carries `ino`; every other file's stats are as they are.
-function reportInode(t, at, ino) {
+// name or descriptor, carries `ino` while `when()` holds; every other file's stats are as they are.
+function reportInode(t, at, ino, when = () => true) {
   const real = fs.statSync(at, { bigint: true });
   for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
     const original = fs[name];
     t.mock.method(fs, name, function (...args) {
       const stats = original.apply(this, args);
-      if (typeof stats?.ino !== 'bigint' || stats.dev !== real.dev || stats.ino !== real.ino) return stats;
+      if (!when() || typeof stats?.ino !== 'bigint' || stats.dev !== real.dev || stats.ino !== real.ino) return stats;
       return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ino });
     });
   }
@@ -521,6 +521,23 @@ test('a volume that reports inode 0 or all ones cannot prove a file is the one l
     writeBindings(repo, readThen(repo, { 'work.task': [B] }));
     assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] });
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test('a check that cannot prove an identity once the bytes are out keeps its reason and says the file may already hold the new bindings', t => {
+  const dir = sandbox(t);
+  // The file's final look by name, .ia's, and the root's, each reporting inode 0 once the bytes are written.
+  for (const [what, of] of [['file', repo => join(repo, '.ia', 'bindings.json')], ['.ia', repo => join(repo, '.ia')], ['root', repo => repo]]) {
+    const repo = makeRepo(join(dir, what.replace('.', 'dot-')), { bindings: { format: 1, bindings: { 'work.task': A } } });
+    const data = readThen(repo, { 'work.task': [B] });
+    const writer = fs.writeSync;
+    let wrote = false;
+    t.mock.method(fs, 'writeSync', function (...args) { wrote = true; return writer.apply(this, args); });
+    reportInode(t, of(repo), 0n, () => wrote);
+    try {
+      assert.throws(() => writeBindings(repo, data), unsafe(/\(the volume reports inode 0, so a file's identity cannot be proven; it may already hold the new bindings\)/), what);
+    } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] }, `${what}: the file written holds the new bindings`);
+  }
 });
 
 test('the reader refuses a file whose opened size is past the bound before it allocates or reads a byte', t => {
