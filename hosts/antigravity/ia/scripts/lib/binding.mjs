@@ -201,12 +201,13 @@ function parseBindings(path, bytes) {
   return { format: 1, path, bindings, precedence, defaults };
 }
 
-// The bytes writeBindings writes for `data`, refused when the reader would not hold them.
+// The bytes writeBindings writes for `data`, refused when the reader would not hold them. The file there is fine, so the
+// refusal keeps the code a sidecar over the bound has and says what to remove.
 export function bindingsBytes(root, data) {
   const out = { format: 1, bindings: {}, precedence: data.precedence ?? [], defaults: data.defaults ?? {} };
   for (const [key, list] of Object.entries(data.bindings)) out.bindings[key] = list.length === 1 ? list[0] : list;
   const bytes = Buffer.from(JSON.stringify(out, null, 2) + '\n', 'utf8');
-  if (bytes.length > BINDINGS_LIMIT) throw unsafeError(bindingsPath(root), `it would hold more than ${BINDINGS_LIMIT} bytes`);
+  if (bytes.length > BINDINGS_LIMIT) throw new BindingError(`${bindingsPath(root)} would hold more than ${BINDINGS_LIMIT} bytes: remove keys, candidates or precedence entries`, 'IA-CORE-BINDINGS-UNSAFE');
   return bytes;
 }
 
@@ -251,7 +252,7 @@ export function writeBindings(root, data) {
       while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
       const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder), rootAgain = statSync(root, { bigint: true });
       if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened)
-        || !stillFolder(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written');
+        || !stillFolder(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written, and may already hold the new bindings');
     } catch (error) {
       if (error instanceof BindingError) throw error;
       throw unsafe(`it cannot be written: ${reasonOf(error)}`);

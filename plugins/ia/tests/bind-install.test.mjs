@@ -66,6 +66,8 @@ test('--install refuses a binding the sidecar could not hold before it installs 
   const refused = s.kit('bind', s.alpha.id, repo, '--key', 'work.plan', '--capability', s.alpha.capability, '--install', '--apply');
   assert.notEqual(refused.status, 0);
   assert.match(refused.stdout + refused.stderr, /IA-CORE-BINDINGS-UNSAFE/);
+  assert.match(refused.stdout + refused.stderr, /would hold more than 4194304 bytes: remove keys, candidates or precedence entries/);
+  assert.doesNotMatch(refused.stdout + refused.stderr, /replace it/, 'the sidecar is fine, so the refusal never says to replace it');
   assert.deepEqual(s.calls(), [], 'nothing was installed');
   assert.ok(!existsSync(join(repo, '.ia', 'distributions.lock.json')));
 });

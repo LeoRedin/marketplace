@@ -178,7 +178,9 @@ test('writeBindings refuses a result over 4 MiB, or a linked .ia, before anythin
   const data = { bindings: { 'work.task': [A] }, precedence: [], defaults: {} };
   const before = readFileSync(sidecar, 'utf8');
   const huge = { bindings: { 'work.task': Array.from({ length: 60_000 }, (_, i) => ({ kit: `inventarch/kit-${i}`, capability: 'x'.repeat(40) })) }, precedence: [], defaults: {} };
-  assert.throws(() => writeBindings(repo, huge), unsafe(/more than 4194304 bytes/));
+  // The file is fine: the refusal keeps its code and says what to remove, never to replace the file.
+  assert.throws(() => writeBindings(repo, huge), e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-UNSAFE'
+    && e.message === `${sidecar} would hold more than 4194304 bytes: remove keys, candidates or precedence entries`);
   assert.equal(readFileSync(sidecar, 'utf8'), before);
   assert.deepEqual(readdirSync(join(repo, '.ia')).filter(name => name.endsWith('.tmp')), [], 'no file is left beside it');
   // .ia reached through a junction: nothing is written behind it.
@@ -248,6 +250,26 @@ test("writeBindings refuses when another file takes the sidecar's name between i
     assert.throws(() => writeBindings(repo, data), unsafe(/changed while it was opened/));
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.equal(readFileSync(sidecar, 'utf8'), swapped, 'the file that took the name is left as it is');
+});
+
+test('a write its checks refuse once the bytes are out says the file may already hold the new bindings', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json'), aside = join(dir, 'written.json');
+  const data = readThen(repo, { 'work.task': [B] });
+  const writer = fs.writeSync;
+  let taken = false;
+  t.mock.method(fs, 'writeSync', function (...args) {
+    const count = writer.apply(this, args);
+    // Once the bytes are out, another file takes the name; the file written is kept under another name.
+    if (!taken) { taken = true; renameSync(sidecar, aside); writeFileSync(sidecar, '{}'); }
+    return count;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeBindings(repo, data), unsafe(/\(it changed while it was written, and may already hold the new bindings\)/));
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(JSON.parse(readFileSync(aside, 'utf8')).bindings, { 'work.task': B }, 'the file written holds the new bindings');
 });
 
 test('writeBindings looks at .ia again right after its open, so a .ia swapped for a link to an outside folder then gets no byte written there', t => {
