@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { BindingError, readBindingsSource } from './binding.mjs';
+import { BindingError, readBindingsSource, sameAsRead } from './binding.mjs';
 import { CliError, PINNED, resolveCli } from './cli.mjs';
 
 export const MIN_MAJOR = 3;
@@ -85,9 +85,7 @@ export function copyWorkspace(root, scratch) {
     // filled. Anything else is refused: the sidecar replaced or added since it was read, or another file whose name
     // differs from it only in case, which a copy on a volume that folds case would read as the sidecar.
     if (dirname(rel) === '.ia' && basename(rel).toLowerCase() === 'bindings.json') {
-      const entry = lstatSync(file, { bigint: true });
-      const admitted = bindings !== null && !sidecarCopied && entry.dev === bindings.stat.dev && entry.ino === bindings.stat.ino
-        && entry.size === bindings.stat.size && entry.mtimeNs === bindings.stat.mtimeNs && entry.ctimeNs === bindings.stat.ctimeNs;
+      const admitted = bindings !== null && !sidecarCopied && sameAsRead(lstatSync(file, { bigint: true }), bindings.stat);
       if (!admitted)
         throw new BindingError(`${file} is not the bindings file this copy read (${basename(rel) === 'bindings.json' ? 'it changed while the workspace was copied' : 'its name differs from the bindings file only in case'}): copy the workspace again${basename(rel) === 'bindings.json' ? '' : ' once it is renamed'}`, 'IA-CORE-BINDINGS-UNSAFE');
       const at = join(scratch, '.ia', 'bindings.json');
