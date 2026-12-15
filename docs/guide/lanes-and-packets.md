@@ -102,7 +102,7 @@ flowchart TD
 
 ### How a key picks its binding
 
-`.ia/bindings.json` maps keys to a kit and a capability. An exact key wins over the lane's wildcard, which wins over the lane's default:
+`.ia/bindings.json` maps keys to a kit and a capability. It is read only as a file of the workspace, as the IA runtime reads it: a regular file with one name, reached through no link or junction (`.ia` included), of at most 4 MiB and exact UTF-8. Anything else is refused with `IA-CORE-BINDINGS-UNSAFE` (or `IA-CORE-BINDINGS-MALFORMED` for bytes or JSON of another shape) and binds nothing. An exact key wins over the lane's wildcard, which wins over the lane's default:
 
 <details>
 <summary>🔍 Show the detailed diagram</summary>

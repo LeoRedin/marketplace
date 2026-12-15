@@ -4,10 +4,13 @@
 // sidecar; and bind.mjs recommend showing a kit's recommended keys and
 // writing only those the repository does not bind yet.
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { BindingError, readBindings, selectBinding } from '../scripts/lib/binding.mjs';
 import { envFor, makeKit, makeRepo, run, sandbox } from './helpers/fixtures.mjs';
 
@@ -55,6 +58,86 @@ test('a malformed sidecar is refused rather than read as empty', t => {
   for (const bad of ['{"format":2,"bindings":{}}', '{"format":1,"bindings":{"nokey":{"kit":"a","capability":"b"}}}', '{"format":1,"bindings":{"work.task":{"kit":"a"}}}', 'nope']) {
     writeFileSync(join(dir, '.ia', 'bindings.json'), bad);
     assert.throws(() => readBindings(dir), e => e.code === 'IA-CORE-BINDINGS-MALFORMED', bad);
+  }
+});
+
+// Whether this machine grants file links: Windows does only with a privilege (Developer Mode or elevation).
+const fileLinks = (() => {
+  const base = mkdtempSync(join(tmpdir(), 'ia-binding-probe-'));
+  try {
+    writeFileSync(join(base, 'target'), '');
+    symlinkSync(join(base, 'target'), join(base, 'link'), 'file');
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') return false;
+    throw error;
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+})();
+// An IA-CORE-BINDINGS-UNSAFE refusal with the remedy, giving `reason` when one is named.
+const unsafe = (reason = /./) => e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-UNSAFE' && /the link or junction on its way/.test(e.message) && reason.test(e.message);
+
+test('the sidecar is read only as a file of the workspace: a second name, a folder, a linked .ia or more than 4 MiB refuse IA-CORE-BINDINGS-UNSAFE and bind nothing', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [A] });
+  // A second name for a file outside the workspace, binding another kit.
+  const outside = join(dir, 'outside.json');
+  writeFileSync(outside, JSON.stringify({ format: 1, bindings: { 'work.task': B } }));
+  rmSync(sidecar);
+  linkSync(outside, sidecar);
+  assert.throws(() => readBindings(repo), unsafe(/a second name for another file/));
+  // A folder at the name.
+  rmSync(sidecar);
+  mkdirSync(sidecar);
+  assert.throws(() => readBindings(repo), unsafe(/not a regular file/));
+  // One byte past 4 MiB, though it would parse.
+  rmSync(sidecar, { recursive: true });
+  writeFileSync(sidecar, JSON.stringify({ format: 1, bindings: {} }) + ' '.repeat(4 * 1024 * 1024));
+  assert.throws(() => readBindings(repo), unsafe(/more than 4194304 bytes/));
+  writeFileSync(sidecar, JSON.stringify({ format: 1, bindings: { 'work.task': A } }));
+  // .ia reached through a junction: refused, and refused still when nothing lies behind it.
+  const elsewhere = join(dir, 'elsewhere');
+  renameSync(join(repo, '.ia'), elsewhere);
+  symlinkSync(elsewhere, join(repo, '.ia'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => readBindings(repo), unsafe(/\.ia is a link or junction/));
+  rmSync(join(elsewhere, 'bindings.json'));
+  assert.throws(() => readBindings(repo), unsafe(/\.ia is a link or junction/));
+});
+
+test('a link at the sidecar refuses IA-CORE-BINDINGS-UNSAFE, whatever it points to', { skip: !fileLinks && 'file links need a privilege on Windows' }, t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'));
+  const outside = join(dir, 'outside.json');
+  writeFileSync(outside, JSON.stringify({ format: 1, bindings: { 'work.task': B } }));
+  symlinkSync(outside, join(repo, '.ia', 'bindings.json'), 'file');
+  assert.throws(() => readBindings(repo), unsafe(/it is a link/));
+  rmSync(outside);
+  assert.throws(() => readBindings(repo), unsafe(/it is a link/), 'a dangling link is refused, not read as no sidecar');
+});
+
+test('a FIFO at the sidecar is refused at once, never waited on', { skip: process.platform === 'win32' && 'FIFOs are POSIX' }, t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'));
+  execFileSync('mkfifo', [join(repo, '.ia', 'bindings.json')]);
+  // In a child, so a read that waits on the FIFO fails this test instead of holding the runner.
+  const module = pathToFileURL(join(import.meta.dirname, '..', 'scripts', 'lib', 'binding.mjs')).href;
+  const script = `import(${JSON.stringify(module)}).then(m => { try { m.readBindings(${JSON.stringify(repo)}); console.log('read'); } catch (e) { console.log(e.code, /not a regular file/.test(e.message)); } });`;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 5000, encoding: 'utf8' });
+  assert.equal(child.stdout.trim(), 'IA-CORE-BINDINGS-UNSAFE true', child.stderr || `signal ${child.signal}`);
+});
+
+test('a sidecar that is not exact UTF-8, or is JSON of another shape, refuses IA-CORE-BINDINGS-MALFORMED', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'));
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  writeFileSync(sidecar, Buffer.concat([Buffer.from('{"format":1,"bindings":{},"x":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+  assert.throws(() => readBindings(repo), e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-MALFORMED');
+  for (const bad of ['null', '[]', '7', '{"format":1,"bindings":[]}', '{"format":1,"bindings":{},"defaults":[]}', '{"format":1,"bindings":{},"defaults":null}']) {
+    writeFileSync(sidecar, bad);
+    assert.throws(() => readBindings(repo), e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-MALFORMED', bad);
   }
 });
 

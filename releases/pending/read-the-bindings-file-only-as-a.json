@@ -1,0 +1,9 @@
+{
+  "format": "inventarch-marketplace.release-note.v1",
+  "bump": "patch",
+  "title": "Read the bindings file only as a file of the workspace",
+  "summary": "The ia plugin reads `.ia/bindings.json` only as a file of the workspace, as the IA runtime does: a regular file with one name, reached through no link or junction (`.ia` included), of at most 4 MiB and exact UTF-8. Anything else is refused with `IA-CORE-BINDINGS-UNSAFE`, or `IA-CORE-BINDINGS-MALFORMED` for bytes or JSON of another shape, and binds nothing. A repository without the file is unchanged.",
+  "plugins": [
+    "ia"
+  ]
+}
