@@ -84,6 +84,11 @@ const readThen = (repo, bindings) => {
 };
 // An IA-CORE-BINDINGS-UNSAFE refusal with the remedy, giving `reason` when one is named.
 const unsafe = (reason = /./) => e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-UNSAFE' && /the link or junction on its way/.test(e.message) && reason.test(e.message);
+// A link to a folder as the platform makes one (a junction on Windows), and its removal, which leaves the folder alone.
+const folderLink = (target, at) => symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+const removeLink = at => {
+  try { fs.unlinkSync(at); } catch (error) { if (error.code !== 'EPERM' && error.code !== 'EISDIR') throw error; fs.rmdirSync(at); }
+};
 
 test('the sidecar is read only as a file of the workspace: a second name, a folder, a linked .ia or more than 4 MiB refuse IA-CORE-BINDINGS-UNSAFE and bind nothing', t => {
   const dir = sandbox(t);
@@ -243,6 +248,36 @@ test("writeBindings refuses when another file takes the sidecar's name between i
     assert.throws(() => writeBindings(repo, data), unsafe(/changed while it was opened/));
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.equal(readFileSync(sidecar, 'utf8'), swapped, 'the file that took the name is left as it is');
+});
+
+test('writeBindings looks at .ia again right after its open, so a .ia swapped for a link to an outside folder then gets no byte written there', t => {
+  const dir = sandbox(t);
+  for (const existing of [false, true]) {
+    const base = join(dir, existing ? 'existing' : 'created');
+    const repo = makeRepo(join(base, 'repo'), existing ? { bindings: { format: 1, bindings: { 'work.task': A } } } : {});
+    const folder = join(repo, '.ia'), sidecar = join(folder, 'bindings.json'), aside = join(base, 'ia-aside'), outside = join(base, 'outside');
+    mkdirSync(outside);
+    const data = existing ? readThen(repo, { 'work.task': [B] }) : { bindings: { 'work.task': [B] }, precedence: [], defaults: {} };
+    const held = existing ? readFileSync(sidecar, 'utf8') : '';
+    const opener = fs.openSync;
+    t.mock.method(fs, 'openSync', function (path, ...rest) {
+      if (path === sidecar) {
+        // Between the writer's look and its open, .ia becomes a link to an outside folder, which holds the sidecar the
+        // command read when there was one: the same file, moved outside.
+        renameSync(folder, aside);
+        if (existing) renameSync(join(aside, 'bindings.json'), join(outside, 'bindings.json'));
+        folderLink(outside, folder);
+      }
+      return opener.call(this, path, ...rest);
+    });
+    syncBuiltinESMExports();
+    let refused;
+    try { writeBindings(repo, data); } catch (error) { refused = error; } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    const where = existing ? 'the sidecar read, moved outside' : 'a new file created outside';
+    assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-UNSAFE', `${where}: refused`);
+    assert.equal(readFileSync(join(outside, 'bindings.json'), 'utf8'), held, `${where}: no byte of the bindings is written outside`);
+    assert.match(refused.message, existing ? /\(it changed while it was opened\)/ : /\(it changed while it was created: nothing was written, and an empty file may be left where \.ia led then\)/, where);
+  }
 });
 
 test('every command that writes the sidecar refuses one the reader refuses, and leaves it as it was', t => {
@@ -409,6 +444,35 @@ test('the reader refuses a file that changes as it is opened or while it is read
   });
   syncBuiltinESMExports();
   try { assert.equal(readBindings(repo), null); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test('the reader looks at .ia again right after its open, so a file opened through a .ia that led elsewhere is refused before a byte is read, even with .ia back for the checks after the read', t => {
+  const dir = sandbox(t);
+  for (const kind of ['link', 'folder']) {
+    const base = join(dir, kind);
+    const repo = makeRepo(join(base, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+    const folder = join(repo, '.ia'), sidecar = join(folder, 'bindings.json'), aside = join(base, 'ia-aside'), outside = join(base, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'bindings.json'), JSON.stringify({ format: 1, bindings: { 'work.task': B } }));
+    // Between the reader's look and its open, .ia becomes a link to an outside folder, or that folder itself; once the
+    // file is read, the real .ia is put back before .ia is looked at again.
+    let swapped = false, reads = 0;
+    const swapIn = () => { renameSync(folder, aside); if (kind === 'link') folderLink(outside, folder); else renameSync(outside, folder); swapped = true; };
+    const swapBack = () => { swapped = false; if (kind === 'link') removeLink(folder); else renameSync(folder, outside); renameSync(aside, folder); };
+    const opener = fs.openSync, reader = fs.readSync, looker = fs.lstatSync;
+    t.mock.method(fs, 'openSync', function (path, ...rest) { if (path === sidecar && !swapped) swapIn(); return opener.call(this, path, ...rest); });
+    t.mock.method(fs, 'readSync', function (...args) { reads += 1; return reader.apply(this, args); });
+    t.mock.method(fs, 'lstatSync', function (path, ...rest) { if (path === folder && swapped && reads) swapBack(); return looker.call(this, path, ...rest); });
+    syncBuiltinESMExports();
+    let read, refused;
+    try { read = readBindings(repo); } catch (error) { refused = error; } finally {
+      t.mock.restoreAll(); syncBuiltinESMExports();
+      if (swapped) swapBack();
+    }
+    assert.equal(read, undefined, `${kind}: the file opened through .ia elsewhere is never admitted, yet it bound ${JSON.stringify(read?.bindings)}`);
+    assert.ok(unsafe(/\(it changed while it was opened\)/)(refused), `${kind}: ${refused?.message}`);
+    assert.equal(reads, 0, `${kind}: no byte of the file opened is read`);
+  }
 });
 
 test('the reader takes a sidecar an editor saved over the name before it opened it, as the IA runtime does, and refuses a read whose close fails', t => {

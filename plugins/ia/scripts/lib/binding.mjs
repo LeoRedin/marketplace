@@ -57,6 +57,10 @@ function judgeName(stat, unsafe) {
 // time. The writer and the workspace copy both ask it, so they agree on what a change since the read is.
 export const sameAsRead = (stat, readAs) => same(stat, readAs) && stat.size === readAs.size && stat.mtimeNs === readAs.mtimeNs && stat.ctimeNs === readAs.ctimeNs;
 
+// Whether .ia, as it is now, is still the folder looked at first: not gone, not a link or junction (which lstat sees as
+// itself), not another folder.
+const stillFolder = (now, first) => now !== null && !now.isSymbolicLink() && same(now, first);
+
 // What a name is now, or null when nothing is there (a path through a file included).
 function lstatOrNull(path) {
   try { return lstatSync(path, { bigint: true }); } catch (error) {
@@ -79,8 +83,10 @@ function folders(root, path) {
 
 // The sidecar's bytes, or null when the repository has none. .ia and the file are reached through no link or
 // junction, so a link there refuses even with nothing behind it; the file is a regular file with one name and at most
-// BINDINGS_LIMIT bytes. It is opened before its bytes are trusted, judged through that descriptor, and the file, .ia
-// and the root are stated again after it is read, so a file put in its place meanwhile is refused, never read. Every
+// BINDINGS_LIMIT bytes. It is opened before its bytes are trusted and judged through that descriptor; .ia is stated
+// again right after the open, before a byte is read, and the file, .ia and the root again after the read, so a file
+// put in its place meanwhile, or opened through a .ia that led elsewhere then, is refused. Node has no openat, so these
+// checks are by name: a writer that swaps .ia away and back between two of them is the window that remains. Every
 // failure on the way is IA-CORE-BINDINGS-UNSAFE, naming its cause.
 function sidecarBytes(root) {
   const path = bindingsPath(root);
@@ -103,14 +109,17 @@ function sidecarBytes(root) {
     throw unsafe(`it cannot be opened: ${reasonOf(error)}`);
   }
   try {
-    let opened, now, after, again, folderAgain, rootAgain, length = 0;
+    let opened, now, folderNow, after, again, folderAgain, rootAgain, length = 0;
     let bytes;
     try {
-      // The file opened is judged as it is, and must be the one its name holds now: a regular file an editor saved over
-      // the name before the open is read, as the IA runtime reads it; anything else at the name is refused.
+      // The file opened is judged as it is, and must be the one its name holds now, in the .ia looked at first, as the
+      // IA runtime checks the name and its folders right after its open: a regular file an editor saved over the name
+      // before the open is read; anything else at the name, or a .ia that is not the folder looked at, is refused
+      // before a byte is read.
       opened = fstatSync(fd, { bigint: true });
       now = lstatOrNull(path);
-      if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now)) throw unsafe('it changed while it was opened');
+      folderNow = lstatOrNull(folder);
+      if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now) || !stillFolder(folderNow, parent)) throw unsafe('it changed while it was opened');
       if (opened.size > BigInt(BINDINGS_LIMIT)) throw unsafe(`it holds more than ${BINDINGS_LIMIT} bytes`);
       // At most one byte past the opened size, which only a writer could add.
       bytes = Buffer.alloc(Number(opened.size) + 1);
@@ -130,7 +139,7 @@ function sidecarBytes(root) {
     }
     if (BigInt(length) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs || after.nlink !== 1n
       || again === null || again.isSymbolicLink() || !again.isFile() || again.nlink !== 1n || !same(again, opened)
-      || folderAgain === null || folderAgain.isSymbolicLink() || !same(folderAgain, parent) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was read');
+      || !stillFolder(folderAgain, parent) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was read');
     const read = bytes.subarray(0, length);
     closed = true;
     try { closeSync(fd); } catch (error) { throw unsafe(`it cannot be closed: ${reasonOf(error)}`); }
@@ -201,9 +210,10 @@ export function bindingsBytes(root, data) {
 // Writes the sidecar in place, as one whole file the reader admits, through a descriptor checked to be the sidecar: a
 // result over BINDINGS_LIMIT bytes, a root that is not a folder or a linked .ia is refused before anything is touched;
 // a sidecar there must be a regular file with one name, is opened to write without following a link (and refused when
-// the process may not write it), and must be the file its name holds; a new one is created only where nothing is. The
-// file keeps its owner, access and permissions, as an ordinary save does. After the write the file, .ia and the root
-// are checked again. Commands read the sidecar before they write it, so one the reader refuses is never written.
+// the process may not write it), and must be the file its name holds; a new one is created only where nothing is. Right
+// after the open, before a byte is written, .ia must still be the folder looked at. The file keeps its owner, access and
+// permissions, as an ordinary save does. After the write the file, .ia and the root are checked again. Commands read the
+// sidecar before they write it, so one the reader refuses is never written.
 export function writeBindings(root, data) {
   const path = bindingsPath(root);
   const unsafe = why => unsafeError(path, why);
@@ -225,14 +235,20 @@ export function writeBindings(root, data) {
   try { fd = openSync(path, existing === null ? CREATE_FLAGS : WRITE_FLAGS, 0o666); } catch (error) { throw unsafe(`it cannot be written: ${reasonOf(error)}`); }
   try {
     try {
-      const opened = fstatSync(fd, { bigint: true }), now = lstatOrNull(path);
-      if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now) || (existing !== null && !same(opened, existing))) throw unsafe('it changed while it was opened');
+      // Before a byte is written, the file opened must be the one its name holds, and .ia the folder looked at: a .ia
+      // swapped for a link while the file was opened would take the bytes where the link leads. A new sidecar is
+      // created empty, and a refusal here leaves it as it is, where .ia led then: removing it by name could remove
+      // another file.
+      const opened = fstatSync(fd, { bigint: true }), now = lstatOrNull(path), folderNow = lstatOrNull(folder);
+      if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now) || (existing !== null && !same(opened, existing))
+        || !stillFolder(folderNow, made))
+        throw unsafe(existing === null ? 'it changed while it was created: nothing was written, and an empty file may be left where .ia led then' : 'it changed while it was opened');
       if (existing !== null) ftruncateSync(fd, 0);
       let count = 0;
       while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
       const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder), rootAgain = statSync(root, { bigint: true });
       if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened)
-        || folderAgain === null || folderAgain.isSymbolicLink() || !same(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written');
+        || !stillFolder(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written');
     } catch (error) {
       if (error instanceof BindingError) throw error;
       throw unsafe(`it cannot be written: ${reasonOf(error)}`);
