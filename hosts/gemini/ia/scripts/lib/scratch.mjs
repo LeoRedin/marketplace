@@ -14,9 +14,9 @@
 // (config/kits/<folder>/scripts/ -> ../../../../scripts/lib/scratch.mjs).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readBindingsSource } from './binding.mjs';
 import { CliError, PINNED, resolveCli } from './cli.mjs';
 
@@ -56,29 +56,41 @@ export function copyWorkspace(root, scratch) {
   const overlaps = (a, b) => { const rel = relative(a, b); return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep); };
   assert(!overlaps(root, scratch) && !overlaps(scratch, root), 'scratch and source must be disjoint directories');
   const work = join(root, '.ia', 'work');
+  // The bindings file is read with the plugin's reader before anything is copied, so one it refuses leaves the copy
+  // untouched; the copy then holds the bytes it admitted, never the file as it lies by then.
+  const bindings = readBindingsSource(root);
   let copiedFiles = 0, copiedBytes = 0;
+  const count = bytes => {
+    copiedFiles++; copiedBytes += bytes;
+    assert(copiedFiles <= 10000 && copiedBytes <= 128 * 1024 * 1024, 'scratch input exceeds aggregate bound');
+  };
   const copy = (source, target) => cpSync(source, target, { recursive: true, filter: file => {
     const rel = relative(root, resolve(file));
     if (file === work || resolve(file).startsWith(work + sep)) return false;
     if (rel.split(sep).some(p => p === '.git' || p === 'node_modules')) return false;
-    // The bindings file, under any spelling a volume that folds case reads as it, is never copied as it lies: the copy
-    // takes only the bytes the plugin's reader admits (below).
-    if (rel.toLowerCase() === join('.ia', 'bindings.json')) return false;
+    // The entry that is the sidecar, by identity, under whatever spelling the volume reads it: its admitted bytes are
+    // written in its place as .ia/bindings.json, with its access, while the folder is still being filled.
+    if (bindings && dirname(rel) === '.ia' && basename(rel).toLowerCase() === 'bindings.json') {
+      const entry = lstatSync(file, { bigint: true });
+      if (entry.dev === bindings.stat.dev && entry.ino === bindings.stat.ino) {
+        const at = join(scratch, '.ia', 'bindings.json');
+        writeFileSync(at, bindings.bytes, { flag: 'wx', mode: 0o600 });
+        chmodSync(at, Number(bindings.stat.mode & 0o7777n));
+        count(bindings.bytes.length);
+        return false;
+      }
+    }
     const entry = lstatSync(file);
     assert(!entry.isSymbolicLink(), 'source links or junctions require explicit native qualification');
     if (!entry.isDirectory()) {
       assert(entry.isFile() && entry.size <= 16 * 1024 * 1024, 'scratch input exceeds regular file bound');
-      copiedFiles++; copiedBytes += entry.size;
-      assert(copiedFiles <= 10000 && copiedBytes <= 128 * 1024 * 1024, 'scratch input exceeds aggregate bound');
+      count(entry.size);
     }
     inside(realpathSync(root), realpathSync(file));
     return true;
   } });
   assert(statSync(join(root, '.ia'), { throwIfNoEntry: false })?.isDirectory(), 'workspace has no .ia directory');
-  // Read before anything is copied, so a sidecar the reader refuses leaves the copy untouched.
-  const bindings = readBindingsSource(root);
   copy(join(root, '.ia'), join(scratch, '.ia'));
-  if (bindings) writeFileSync(join(scratch, '.ia', 'bindings.json'), bindings.bytes, { flag: 'wx' });
   const bindingFile = join(root, '.ia', 'workspace.json');
   const binding = existsSync(bindingFile) ? JSON.parse(readFileSync(bindingFile, 'utf8')) : undefined;
   if (binding) assert.equal(binding.version, 1, 'unsupported workspace source-binding version');

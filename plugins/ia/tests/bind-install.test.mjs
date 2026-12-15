@@ -60,14 +60,26 @@ test('--install refuses a binding the sidecar could not hold before it installs 
   const s = setup(t);
   const repo = makeRepo(join(s.dir, 'repo'));
   // A sidecar near the 4 MiB the plugin reads: the key the bind adds takes it past.
-  const filler = { format: 1, bindings: {} };
-  for (let i = 0; JSON.stringify(filler, null, 2).length < 4 * 1024 * 1024 - 200; i++) filler.bindings[`knowledge.k${i}`] = { kit: 'inventarch/filler-kit', capability: 'f'.repeat(64) };
-  writeFileSync(join(repo, '.ia', 'bindings.json'), JSON.stringify(filler, null, 2) + '\n');
+  const base = JSON.stringify({ format: 1, bindings: { 'knowledge.filler': { kit: 'inventarch/filler-kit', capability: '' } } }, null, 2);
+  const filler = JSON.stringify({ format: 1, bindings: { 'knowledge.filler': { kit: 'inventarch/filler-kit', capability: 'f'.repeat(4 * 1024 * 1024 - 40 - base.length) } } }, null, 2);
+  writeFileSync(join(repo, '.ia', 'bindings.json'), filler + '\n');
   const refused = s.kit('bind', s.alpha.id, repo, '--key', 'work.plan', '--capability', s.alpha.capability, '--install', '--apply');
   assert.notEqual(refused.status, 0);
   assert.match(refused.stdout + refused.stderr, /IA-CORE-BINDINGS-UNSAFE/);
   assert.deepEqual(s.calls(), [], 'nothing was installed');
   assert.ok(!existsSync(join(repo, '.ia', 'distributions.lock.json')));
+});
+
+test('a bind that would write nothing is not refused for the size its sidecar would take printed', t => {
+  const s = setup(t);
+  const repo = makeRepo(join(s.dir, 'repo'), { bindings: { format: 1, bindings: { 'work.*': { kit: s.alpha.id, capability: s.alpha.capability } } } });
+  // The same bindings, compact, with a long precedence list that pretty-printing would take past 4 MiB.
+  const data = JSON.parse(readFileSync(join(repo, '.ia', 'bindings.json'), 'utf8'));
+  data.precedence = Array.from({ length: 300_000 }, (_, i) => `k${i}`);
+  writeFileSync(join(repo, '.ia', 'bindings.json'), JSON.stringify(data));
+  const kept = s.kit('bind', s.alpha.id, repo, '--apply');
+  assert.equal(kept.status, 0, kept.stdout + kept.stderr);
+  assert.deepEqual(kept.json.added, []);
 });
 
 test('--install on a preview runs nothing and writes nothing, and lists the commands it would run', t => {

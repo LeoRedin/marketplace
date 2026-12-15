@@ -179,69 +179,89 @@ test('writeBindings refuses a result over 4 MiB, or a linked .ia, before anythin
   assert.ok(!existsSync(join(elsewhere, 'bindings.json')));
 });
 
-test('writeBindings replaces a link at the name instead of writing through it', { skip: !fileLinks && 'file links need a privilege on Windows' }, t => {
+test('writeBindings refuses a link at the name and never writes through it', { skip: !fileLinks && 'file links need a privilege on Windows' }, t => {
   const dir = sandbox(t);
   const repo = makeRepo(join(dir, 'repo'));
   const sidecar = join(repo, '.ia', 'bindings.json');
   const outside = join(dir, 'outside.json');
   writeFileSync(outside, 'outside\n');
   symlinkSync(outside, sidecar, 'file');
-  writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} });
+  assert.throws(() => writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), unsafe(/it is a link/));
   assert.equal(readFileSync(outside, 'utf8'), 'outside\n', 'the link target is untouched');
-  assert.ok(lstatSync(sidecar).isFile(), 'the name now holds a regular file');
-  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [A] });
+  assert.ok(lstatSync(sidecar).isSymbolicLink(), 'the link is left for the operator to replace');
 });
 
-test('writeBindings keeps the access a sidecar already has, and writes a new one as the process creates files', { skip: process.platform === 'win32' && 'POSIX modes' }, t => {
+test('writeBindings writes a sidecar in place, keeping its access, and refuses one the process may not write', { skip: process.platform === 'win32' && 'POSIX modes' }, t => {
   const dir = sandbox(t);
   const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
   const sidecar = join(repo, '.ia', 'bindings.json');
-  chmodSync(sidecar, 0o600);
-  writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} });
-  assert.equal(statSync(sidecar).mode & 0o777, 0o600, 'an owner-only sidecar stays owner-only');
-  chmodSync(sidecar, 0o640);
-  writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} });
-  assert.equal(statSync(sidecar).mode & 0o777, 0o640, 'a sidecar its group reads keeps that access');
+  const inode = statSync(sidecar).ino;
+  for (const mode of [0o600, 0o640]) {
+    chmodSync(sidecar, mode);
+    writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} });
+    assert.equal(statSync(sidecar).mode & 0o777, mode, `mode ${mode.toString(8)} kept`);
+    assert.equal(statSync(sidecar).ino, inode, 'the same file, written in place');
+  }
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] });
   const fresh = makeRepo(join(dir, 'fresh'));
   writeBindings(fresh, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} });
   const probe = join(dir, 'probe');
   writeFileSync(probe, '');
-  assert.equal(statSync(join(fresh, '.ia', 'bindings.json')).mode & 0o777, statSync(probe).mode & 0o777);
+  assert.equal(statSync(join(fresh, '.ia', 'bindings.json')).mode & 0o777, statSync(probe).mode & 0o777, 'a new one as the process creates files');
+  if (process.getuid?.() !== 0) {
+    chmodSync(sidecar, 0o444);
+    const before = readFileSync(sidecar, 'utf8');
+    assert.throws(() => writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), unsafe(/EACCES/));
+    assert.equal(readFileSync(sidecar, 'utf8'), before, 'a read-only sidecar is left as it is');
+  }
 });
 
-test('writeBindings refuses when the new file it wrote is replaced before it is published, and leaves the sidecar as it was', t => {
+test("writeBindings refuses when another file takes the sidecar's name between its look and its open, and writes nothing to either", t => {
   const dir = sandbox(t);
   const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
   const sidecar = join(repo, '.ia', 'bindings.json');
-  const before = readFileSync(sidecar, 'utf8');
-  const original = fs.closeSync;
-  t.mock.method(fs, 'closeSync', function (fd) {
-    const result = original.call(this, fd);
-    // Another process puts its own file at the new file's name once the writer has closed it.
-    for (const name of fs.readdirSync(join(repo, '.ia')).filter(name => name.endsWith('.tmp'))) {
-      fs.rmSync(join(repo, '.ia', name));
-      fs.writeFileSync(join(repo, '.ia', name), JSON.stringify({ format: 1, bindings: { 'work.task': B } }));
+  const swapped = JSON.stringify({ format: 1, bindings: { 'work.task': B } });
+  const original = fs.openSync;
+  let swaps = 0;
+  t.mock.method(fs, 'openSync', function (path, ...rest) {
+    if (path === sidecar && ++swaps === 1) {
+      fs.rmSync(sidecar);
+      fs.writeFileSync(sidecar, swapped);
     }
-    return result;
+    return original.call(this, path, ...rest);
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), unsafe(/changed while it was written/));
+    assert.throws(() => writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), unsafe(/changed while it was opened/));
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-  assert.equal(readFileSync(sidecar, 'utf8'), before);
+  assert.equal(readFileSync(sidecar, 'utf8'), swapped, 'the file that took the name is left as it is');
 });
 
 test('every command that writes the sidecar refuses one the reader refuses, and leaves it as it was', t => {
   const dir = sandbox(t);
-  const repo = makeRepo(join(dir, 'repo'));
+  const kitsDir = join(dir, 'kits');
+  const kit = makeKit(kitsDir, { folder: 'alpha', id: 'inventarch/alpha-kit', capability: 'alpha-design' });
+  writeFileSync(join(kit.dir, 'bindings.json'), JSON.stringify({ format: 1, recommend: { 'delivery.design': { capability: kit.capability } } }));
+  const env = envFor({ cli: 'none', kitsDir, temp: dir });
   const outside = join(dir, 'outside.json');
-  writeFileSync(outside, JSON.stringify({ format: 1, bindings: { 'work.task': B } }));
-  linkSync(outside, join(repo, '.ia', 'bindings.json'));
-  const env = envFor({ cli: 'none', kitsDir: join(dir, 'kits'), temp: dir });
-  const refused = run('bind.mjs', ['set', 'delivery.review', A.kit, A.capability, repo], env);
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stdout + refused.stderr, /IA-CORE-BINDINGS-UNSAFE/);
-  assert.equal(readFileSync(outside, 'utf8'), JSON.stringify({ format: 1, bindings: { 'work.task': B } }));
+  const held = JSON.stringify({ format: 1, bindings: { 'work.task': B } });
+  writeFileSync(outside, held);
+  const commands = {
+    'bind.mjs set': repo => ['bind.mjs', ['set', 'delivery.review', A.kit, A.capability, repo]],
+    'bind.mjs default': repo => ['bind.mjs', ['default', 'knowledge', A.kit, 'a-read', repo]],
+    'bind.mjs precedence': repo => ['bind.mjs', ['precedence', B.kit, A.kit, '--root', repo]],
+    'bind.mjs recommend --apply': repo => ['bind.mjs', ['recommend', kit.id, repo, '--apply']],
+    'kit.mjs rebind --apply': repo => ['kit.mjs', ['rebind', B.kit, kit.id, repo, '--apply']],
+  };
+  for (const [name, command] of Object.entries(commands)) {
+    const repo = makeRepo(join(dir, name.replace(/[^a-z]+/g, '-')));
+    linkSync(outside, join(repo, '.ia', 'bindings.json'));
+    const [script, args] = command(repo);
+    const refused = run(script, args, env);
+    assert.notEqual(refused.status, 0, name);
+    assert.match(refused.stdout + refused.stderr, /IA-CORE-BINDINGS-UNSAFE/, name);
+    assert.equal(readFileSync(outside, 'utf8'), held, name);
+  }
 });
 
 test('the reader opens without following a final link, waiting on a FIFO or taking a terminal, where the platform has each flag', t => {
@@ -257,6 +277,25 @@ test('the reader opens without following a final link, waiting on a FIFO or taki
   syncBuiltinESMExports();
   try { readBindings(repo); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.equal(flags.length, 1);
+  for (const name of ['O_NOFOLLOW', 'O_NONBLOCK', 'O_NOCTTY'])
+    if (fs.constants[name]) assert.ok(flags[0] & fs.constants[name], name);
+});
+
+test('the writer opens the sidecar without following a final link, waiting on a FIFO or taking a terminal, where the platform has each flag', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const original = fs.openSync;
+  const flags = [];
+  t.mock.method(fs, 'openSync', function (path, flag, ...rest) {
+    if (path === sidecar) flags.push(flag);
+    return original.call(this, path, flag, ...rest);
+  });
+  syncBuiltinESMExports();
+  try { writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} }); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.equal(flags.length, 1);
+  assert.ok(flags[0] & fs.constants.O_WRONLY, 'opened to write');
+  assert.equal(flags[0] & fs.constants.O_CREAT, 0, 'the sidecar there is written, never created again');
   for (const name of ['O_NOFOLLOW', 'O_NONBLOCK', 'O_NOCTTY'])
     if (fs.constants[name]) assert.ok(flags[0] & fs.constants[name], name);
 });
@@ -284,6 +323,32 @@ test('the reader refuses a file that changes as it is opened or while it is read
   });
   syncBuiltinESMExports();
   try { assert.equal(readBindings(repo), null); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test('the reader takes a sidecar an editor saved over the name before it opened it, as the IA runtime does, and refuses a read whose close fails', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const saved = JSON.stringify({ format: 1, bindings: { 'work.task': B } });
+  const opener = fs.openSync;
+  let saves = 0;
+  t.mock.method(fs, 'openSync', function (path, ...rest) {
+    if (path === sidecar && ++saves === 1) {
+      // An atomic save: a new regular file renamed over the name.
+      fs.writeFileSync(`${sidecar}.saving`, saved);
+      fs.renameSync(`${sidecar}.saving`, sidecar);
+    }
+    return opener.call(this, path, ...rest);
+  });
+  syncBuiltinESMExports();
+  try { assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] }); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  const closer = fs.closeSync;
+  t.mock.method(fs, 'closeSync', function (fd) {
+    closer.call(this, fd);
+    throw Object.assign(new Error('close failed'), { code: 'EIO' });
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => readBindings(repo), unsafe(/EIO/)); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });
 
 test('a sidecar that is not exact UTF-8, or is JSON of another shape, refuses IA-CORE-BINDINGS-MALFORMED', t => {

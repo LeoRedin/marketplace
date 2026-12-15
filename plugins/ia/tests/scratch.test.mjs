@@ -6,7 +6,8 @@
 // core's resolver (a found install, a descriptor passed through) and refuses a
 // CLI below 3.x. How the core finds a CLI is tests/cli.test.mjs's.
 import assert from 'node:assert/strict';
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -61,15 +62,25 @@ test('the copy keeps explicit adopted source trees and their pins, and ignores q
   assert.ok(!existsSync(join(scratch, '.ia', 'work')), '.ia/work is never copied');
 });
 
-test('the copy takes the bindings file only as the plugin reads it: its verified bytes, and nothing the reader refuses', t => {
+test('the copy takes the bindings file only as the plugin reads it: the bytes it admitted, and nothing the reader refuses', t => {
   const { parent, root, scratch } = fixture(t);
   const sidecar = join(root, '.ia', 'bindings.json');
   const valid = JSON.stringify({ format: 1, bindings: { 'work.task': { kit: 'inventarch/a-kit', capability: 'a' } } });
   writeFileSync(sidecar, valid);
-  copyWorkspace(root, scratch);
+  chmodSync(sidecar, 0o640);
+  // The source changes once it was admitted: the copy holds what was admitted, not what is there later.
+  const copier = fs.cpSync;
+  t.mock.method(fs, 'cpSync', function (...args) {
+    fs.writeFileSync(sidecar, JSON.stringify({ format: 1, bindings: {} }));
+    return copier.apply(this, args);
+  });
+  syncBuiltinESMExports();
+  try { copyWorkspace(root, scratch); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.equal(readFileSync(join(scratch, '.ia', 'bindings.json'), 'utf8'), valid);
-  // A second name for an outside file, under its own name or another case of it, is refused and not copied.
+  if (process.platform !== 'win32') assert.equal(statSync(join(scratch, '.ia', 'bindings.json')).mode & 0o777, 0o640, 'its access is kept');
+  writeFileSync(sidecar, valid);
   const folds = (() => { writeFileSync(join(parent, 'probe'), ''); try { return existsSync(join(parent, 'PROBE')); } finally { rmSync(join(parent, 'probe')); } })();
+  // A second name for an outside file, under its own name or another case of it, is refused before anything is copied.
   writeFileSync(join(parent, 'outside.json'), valid);
   for (const [index, name] of ['bindings.json', ...(folds ? ['BINDINGS.JSON'] : [])].entries()) {
     rmSync(sidecar, { force: true });
@@ -77,19 +88,16 @@ test('the copy takes the bindings file only as the plugin reads it: its verified
     const target = join(parent, `copy-linked-${index}`);
     mkdirSync(target);
     assert.throws(() => copyWorkspace(root, target), e => e.code === 'IA-CORE-BINDINGS-UNSAFE', name);
-    // Refused before anything is copied: the copy is left empty.
     assert.deepEqual(readdirSync(target), [], name);
     rmSync(join(root, '.ia', name));
   }
-  // A valid sidecar spelled in another case is the sidecar on a volume that folds case: copied once, as its bytes.
-  if (folds) {
-    rmSync(sidecar, { force: true });
-    writeFileSync(join(root, '.ia', 'BINDINGS.JSON'), valid);
-    mkdirSync(join(parent, 'copy-case'));
-    copyWorkspace(root, join(parent, 'copy-case'));
-    assert.equal(readFileSync(join(parent, 'copy-case', '.ia', 'bindings.json'), 'utf8'), valid);
-    rmSync(join(root, '.ia', 'BINDINGS.JSON'));
-  }
+  // Another file whose name differs only in case is the sidecar on a volume that folds case, and its own file elsewhere.
+  writeFileSync(join(root, '.ia', 'BINDINGS.JSON'), valid);
+  mkdirSync(join(parent, 'copy-case'));
+  copyWorkspace(root, join(parent, 'copy-case'));
+  const copied = readdirSync(join(parent, 'copy-case', '.ia')).filter(entry => entry.toLowerCase() === 'bindings.json').sort();
+  assert.deepEqual(copied, folds ? ['bindings.json'] : ['BINDINGS.JSON'], 'on a case-sensitive volume it is an ordinary file, copied as it is');
+  rmSync(join(root, '.ia', 'BINDINGS.JSON'));
   // More than the reader holds, or bytes that are not exact UTF-8, are refused too.
   writeFileSync(sidecar, valid + ' '.repeat(4 * 1024 * 1024));
   mkdirSync(join(parent, 'copy-big'));
@@ -97,6 +105,20 @@ test('the copy takes the bindings file only as the plugin reads it: its verified
   writeFileSync(sidecar, Buffer.concat([Buffer.from('{"format":1,"bindings":{},"x":"'), Buffer.from([0xff]), Buffer.from('"}')]));
   mkdirSync(join(parent, 'copy-bytes'));
   assert.throws(() => copyWorkspace(root, join(parent, 'copy-bytes')), e => e.code === 'IA-CORE-BINDINGS-MALFORMED');
+});
+
+test('a workspace whose .ia the process may only read is copied with its bindings', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions that bind the copier' }, t => {
+  const { root, scratch } = fixture(t);
+  const valid = JSON.stringify({ format: 1, bindings: {} });
+  writeFileSync(join(root, '.ia', 'bindings.json'), valid);
+  chmodSync(join(root, '.ia'), 0o555);
+  try {
+    copyWorkspace(root, scratch);
+    assert.equal(readFileSync(join(scratch, '.ia', 'bindings.json'), 'utf8'), valid);
+  } finally {
+    // Writable again before the sandbox is removed.
+    for (const at of [join(root, '.ia'), join(scratch, '.ia')]) try { chmodSync(at, 0o755); } catch { /* not made */ }
+  }
 });
 
 test('a nested destination and a traversing binding are refused before anything is copied', t => {

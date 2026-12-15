@@ -232,12 +232,14 @@ export function bindOp(ref, repo, { apply = false, key, capability, profile, ins
     keyed = { kit: kit.id, capability, ...(profile ? { profile } : {}) };
   }
   const data = readBindings(root) ?? empty();
-  // The bindings the command would write must fit the sidecar before anything is installed.
-  {
+  // A write the command would make must fit the sidecar, checked before anything is installed; a command that would
+  // write nothing checks nothing.
+  if (apply) {
     const proposed = { ...data, bindings: { ...data.bindings } };
+    const additions = keyed ? [key] : Object.keys(recommend).filter(k => !(proposed.bindings[k] ?? []).length);
     if (keyed) proposed.bindings[key] = [keyed];
-    else for (const [k, binding] of Object.entries(recommend)) if (!(proposed.bindings[k] ?? []).length) proposed.bindings[k] = [binding];
-    bindingsBytes(root, proposed);
+    else for (const k of additions) proposed.bindings[k] = [recommend[k]];
+    if (additions.length) bindingsBytes(root, proposed);
   }
   let installation = null;
   if (kitInstallation(root, kit.id) === null) {
