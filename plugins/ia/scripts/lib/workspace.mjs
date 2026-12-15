@@ -8,7 +8,8 @@ export class UsageError extends Error {
   constructor(message) { super(message); this.code = 'IA-CORE-USAGE'; }
 }
 
-// The nearest folder at or above `from` that holds .ia/src, or null.
+// The nearest folder at or above `from` that holds .ia/src or whose .ia is a link (even one with nothing behind it), or
+// null. Every script finds its workspace here.
 export function findWorkspace(from) {
   let dir = resolve(from);
   try { dir = realpathSync.native(dir); } catch { /* keep the given path */ }

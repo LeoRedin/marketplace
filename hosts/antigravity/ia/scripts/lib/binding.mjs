@@ -115,10 +115,9 @@ function sidecarBytes(root) {
     let opened, now, folderNow, after, again, folderAgain, rootAgain, length = 0;
     let bytes;
     try {
-      // The file opened is judged as it is, and must be the one its name holds now, in the .ia looked at first, as the
-      // IA runtime checks the name and its folders right after its open: a regular file an editor saved over the name
-      // before the open is read; anything else at the name, or a .ia that is not the folder looked at, is refused
-      // before a byte is read.
+      // The file opened is judged as it is, and must be the one its name holds now, in the .ia looked at first: a regular
+      // file an editor saved over the name before the open is read, as the IA runtime reads it; anything else at the
+      // name, or a .ia that is not the folder looked at, is refused before a byte is read.
       opened = fstatSync(fd, { bigint: true });
       now = lstatOrNull(path);
       folderNow = lstatOrNull(folder);
