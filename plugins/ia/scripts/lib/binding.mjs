@@ -104,11 +104,18 @@ function sidecarBytes(root) {
     // refused when it is a link (an open that follows links finds nothing behind a dangling one), anything but a regular
     // file, or a second name; otherwise an open that found nothing (ENOENT, or ENOTDIR on a path through a file) is no
     // sidecar, whatever regular file is at the name by then or when the name cannot be looked at, and any other failure
-    // is refused with its cause.
+    // is refused with its cause. Before it reads as no sidecar, .ia is looked at again, as after an open that succeeds
+    // (the runtime does not do this here): a .ia that became a link, even with nothing behind it, another folder, or one
+    // that cannot be looked at is refused.
     let there;
     try { there = lstatOrNull(path); } catch { there = null; }
     if (there !== null) judgeName(there, unsafe);
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      let folderNow = null;
+      try { folderNow = lstatOrNull(folder); } catch { /* not the folder looked at */ }
+      if (!stillFolder(folderNow, parent)) throw unsafe('it changed while it was opened');
+      return null;
+    }
     throw unsafe(`it cannot be opened: ${reasonOf(error)}`);
   }
   try {
