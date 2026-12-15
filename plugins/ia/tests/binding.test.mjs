@@ -342,7 +342,11 @@ test('a .ia swapped for a link once the writer holds it gets no file: the file i
     const where = existing ? 'the sidecar read' : 'a new file';
     assert.equal(process.cwd(), cwd, `${where}: the working folder is restored`);
     assert.ok(!existsSync(join(outside, 'bindings.json')), `${where}: no file appears where .ia led`);
-    if (pinned) { assert.equal(refused, undefined, `${where}: written in the .ia that could not be swapped`); continue; }
+    if (pinned) {
+      assert.equal(refused, undefined, `${where}: written in the .ia that could not be swapped`);
+      assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] }, `${where}: the sidecar holds the new bindings`);
+      continue;
+    }
     assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-UNSAFE', `${where}: ${refused?.message}`);
     assert.equal(readFileSync(join(aside, 'bindings.json'), 'utf8'), held, existing ? 'the sidecar in the .ia checked is left as it was' : 'the new file is created, empty, in the .ia checked');
     assert.match(refused.message, existing ? /\(it changed while it was opened\)/ : /\(it changed while it was created: nothing was written, and an empty file may be left in the \.ia it checked\)/, where);
