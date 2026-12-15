@@ -10,7 +10,7 @@ import { canonicalMethod, methodDigest, methodError } from './method-json.mjs';
 import { executorProfile, executorSubjectsChanged, prepareExecutor } from './closure-executors.mjs';
 import { childEnv } from './hygiene.mjs';
 import { executeMethodProcess } from './method-process.mjs';
-import { copyWorkspace } from './scratch.mjs';
+import { copyWorkspace, removeTree } from './scratch.mjs';
 import { snapshotInventory } from './method-subject.mjs';
 
 const fail = message => { throw methodError(message, 'IA-CORE-CHECK-UNAVAILABLE'); };
@@ -47,7 +47,11 @@ export async function runMethodCheck({ input, activityKey, pinRoot, workspaceRoo
   const executionRoot = join(directory, 'subject');
   mkdirSync(executionRoot);
   // A copy the workspace refuses leaves no check folder behind: nothing in it is evidence.
-  try { copyWorkspace(workspaceRoot, executionRoot); } catch (error) { rmSync(directory, { recursive: true, force: true }); throw error; }
+  try { copyWorkspace(workspaceRoot, executionRoot); } catch (error) {
+    // Nothing of the workspace stays behind, and the copy's own refusal is what the caller is told.
+    try { removeTree(directory); } catch { /* the refusal stands */ }
+    throw error;
+  }
   const captured = await resolveConsumerSubject({ root: executionRoot, workspaceIdentity: pin.workspace.identity, importNative: runtime.importNative });
   if (captured.revision !== before.revision) fail('Consumer changed during execution snapshot capture');
   const snapshot = snapshotInventory(executionRoot);

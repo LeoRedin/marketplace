@@ -76,6 +76,12 @@ const fileLinks = (() => {
     rmSync(base, { recursive: true, force: true });
   }
 })();
+// What a command does: read the sidecar, then change what it read (keeping what the read carries to the write).
+const readThen = (repo, bindings) => {
+  const data = readBindings(repo);
+  data.bindings = bindings;
+  return data;
+};
 // An IA-CORE-BINDINGS-UNSAFE refusal with the remedy, giving `reason` when one is named.
 const unsafe = (reason = /./) => e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-UNSAFE' && /the link or junction on its way/.test(e.message) && reason.test(e.message);
 
@@ -198,7 +204,7 @@ test('writeBindings writes a sidecar in place, keeping its access, and refuses o
   const inode = statSync(sidecar).ino;
   for (const mode of [0o600, 0o640]) {
     chmodSync(sidecar, mode);
-    writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} });
+    writeBindings(repo, readThen(repo, { 'work.task': [B] }));
     assert.equal(statSync(sidecar).mode & 0o777, mode, `mode ${mode.toString(8)} kept`);
     assert.equal(statSync(sidecar).ino, inode, 'the same file, written in place');
   }
@@ -211,7 +217,7 @@ test('writeBindings writes a sidecar in place, keeping its access, and refuses o
   if (process.getuid?.() !== 0) {
     chmodSync(sidecar, 0o444);
     const before = readFileSync(sidecar, 'utf8');
-    assert.throws(() => writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), unsafe(/EACCES/));
+    assert.throws(() => writeBindings(repo, readThen(repo, { 'work.task': [A] })), unsafe(/EACCES/));
     assert.equal(readFileSync(sidecar, 'utf8'), before, 'a read-only sidecar is left as it is');
   }
 });
@@ -221,18 +227,20 @@ test("writeBindings refuses when another file takes the sidecar's name between i
   const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
   const sidecar = join(repo, '.ia', 'bindings.json');
   const swapped = JSON.stringify({ format: 1, bindings: { 'work.task': B } });
+  const data = readThen(repo, { 'work.task': [A] });
   const original = fs.openSync;
   let swaps = 0;
   t.mock.method(fs, 'openSync', function (path, ...rest) {
     if (path === sidecar && ++swaps === 1) {
-      fs.rmSync(sidecar);
+      // The old file stays alive under another name, so the new one cannot reuse its inode.
+      fs.renameSync(sidecar, join(dir, 'kept-aside.json'));
       fs.writeFileSync(sidecar, swapped);
     }
     return original.call(this, path, ...rest);
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => writeBindings(repo, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), unsafe(/changed while it was opened/));
+    assert.throws(() => writeBindings(repo, data), unsafe(/changed while it was opened/));
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.equal(readFileSync(sidecar, 'utf8'), swapped, 'the file that took the name is left as it is');
 });
@@ -264,6 +272,80 @@ test('every command that writes the sidecar refuses one the reader refuses, and 
   }
 });
 
+test('a command refuses to write over a sidecar that changed, appeared or went away since it read it, and leaves what is there', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const changed = c => e => e instanceof BindingError && e.code === 'IA-CORE-BINDINGS-CHANGED' && /run the command again/.test(e.message) && c.test(e.message);
+  // An editor saves while the command works (a new file renamed over the name).
+  const read = readThen(repo, { 'work.task': [B] });
+  const saved = JSON.stringify({ format: 1, bindings: { 'knowledge.*': A } });
+  writeFileSync(`${sidecar}.saving`, saved);
+  renameSync(`${sidecar}.saving`, sidecar);
+  assert.throws(() => writeBindings(repo, read), changed(/changed since/));
+  assert.equal(readFileSync(sidecar, 'utf8'), saved);
+  // The same file written in place since the read.
+  const again = readThen(repo, { 'work.task': [B] });
+  writeFileSync(sidecar, JSON.stringify({ format: 1, bindings: { 'knowledge.*': B } }));
+  assert.throws(() => writeBindings(repo, again), changed(/changed since/));
+  // A sidecar that appears after a command found none, and one that went away after it was read.
+  const fresh = makeRepo(join(dir, 'fresh'));
+  assert.equal(readBindings(fresh), null);
+  writeFileSync(join(fresh, '.ia', 'bindings.json'), saved);
+  assert.throws(() => writeBindings(fresh, { bindings: { 'work.task': [A] }, precedence: [], defaults: {} }), changed(/written since/));
+  const gone = readThen(repo, { 'work.task': [A] });
+  rmSync(sidecar);
+  assert.throws(() => writeBindings(repo, gone), changed(/removed since/));
+  assert.ok(!existsSync(sidecar));
+});
+
+test('the reader refuses a file whose opened size is past the bound before it allocates or reads a byte', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const stat = fs.fstatSync, read = fs.readSync;
+  let reads = 0;
+  t.mock.method(fs, 'fstatSync', function (...args) {
+    const stats = stat.apply(this, args);
+    return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { size: BigInt(BINDINGS_LIMIT) + 1n });
+  });
+  t.mock.method(fs, 'readSync', function (...args) { reads += 1; return read.apply(this, args); });
+  syncBuiltinESMExports();
+  try { assert.throws(() => readBindings(repo), unsafe(/more than 4194304 bytes/)); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.equal(reads, 0);
+});
+
+test('a link left at the name when the open finds nothing is refused as a link, not read as no sidecar', { skip: !fileLinks && 'file links need a privilege on Windows' }, t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const opener = fs.openSync;
+  t.mock.method(fs, 'openSync', function (path, ...rest) {
+    if (path === sidecar) {
+      // As on Windows, where an open follows a link: the file became a dangling link, and the open finds nothing.
+      fs.rmSync(sidecar);
+      fs.symlinkSync(join(dir, 'nowhere.json'), sidecar, 'file');
+      throw Object.assign(new Error('no such file'), { code: 'ENOENT' });
+    }
+    return opener.call(this, path, ...rest);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => readBindings(repo), unsafe(/it is a link/)); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test('a nested folder whose .ia is a dangling link is its own workspace to the commands, which refuse it, and the enclosing bindings stay as they are', t => {
+  const dir = sandbox(t);
+  const outer = makeRepo(join(dir, 'outer'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const before = readFileSync(join(outer, '.ia', 'bindings.json'), 'utf8');
+  const nested = join(outer, 'nested');
+  mkdirSync(nested);
+  symlinkSync(join(dir, 'nowhere'), join(nested, '.ia'), process.platform === 'win32' ? 'junction' : 'dir');
+  const env = envFor({ cli: 'none', kitsDir: join(dir, 'kits'), temp: dir });
+  const refused = run('bind.mjs', ['set', 'delivery.review', B.kit, B.capability, nested], env);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stdout + refused.stderr, /IA-CORE-BINDINGS-UNSAFE/);
+  assert.equal(readFileSync(join(outer, '.ia', 'bindings.json'), 'utf8'), before);
+});
+
 test('the reader opens without following a final link, waiting on a FIFO or taking a terminal, where the platform has each flag', t => {
   const dir = sandbox(t);
   const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
@@ -285,6 +367,7 @@ test('the writer opens the sidecar without following a final link, waiting on a 
   const dir = sandbox(t);
   const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
   const sidecar = join(repo, '.ia', 'bindings.json');
+  const data = readThen(repo, { 'work.task': [B] });
   const original = fs.openSync;
   const flags = [];
   t.mock.method(fs, 'openSync', function (path, flag, ...rest) {
@@ -292,7 +375,7 @@ test('the writer opens the sidecar without following a final link, waiting on a 
     return original.call(this, path, flag, ...rest);
   });
   syncBuiltinESMExports();
-  try { writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} }); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  try { writeBindings(repo, data); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.equal(flags.length, 1);
   assert.ok(flags[0] & fs.constants.O_WRONLY, 'opened to write');
   assert.equal(flags[0] & fs.constants.O_CREAT, 0, 'the sidecar there is written, never created again');
@@ -318,7 +401,10 @@ test('the reader refuses a file that changes as it is opened or while it is read
   // Gone between the reader's look and its open: no sidecar, as the IA runtime reads it.
   const opener = fs.openSync;
   t.mock.method(fs, 'openSync', function (path, ...rest) {
-    if (path === sidecar) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    if (path === sidecar) {
+      fs.rmSync(sidecar);
+      throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    }
     return opener.call(this, path, ...rest);
   });
   syncBuiltinESMExports();

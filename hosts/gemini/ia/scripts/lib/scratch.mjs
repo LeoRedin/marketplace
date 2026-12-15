@@ -14,10 +14,10 @@
 // (config/kits/<folder>/scripts/ -> ../../../../scripts/lib/scratch.mjs).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { readBindingsSource } from './binding.mjs';
+import { BindingError, readBindingsSource } from './binding.mjs';
 import { CliError, PINNED, resolveCli } from './cli.mjs';
 
 export const MIN_MAJOR = 3;
@@ -47,6 +47,18 @@ function boundDirectory(root, value) {
   return selected;
 }
 
+// Removes a scratch folder even when a copy made some of its folders read-only, as a copy keeps the source's modes:
+// each folder is made owner-writable first. A refused copy uses it so nothing of the workspace stays behind.
+export function removeTree(dir) {
+  try { rmSync(dir, { recursive: true, force: true }); return; } catch (error) { if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error; }
+  const open = at => {
+    chmodSync(at, 0o700);
+    for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isDirectory()) open(join(at, entry.name));
+  };
+  open(dir);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 // Copies root's .ia (without .ia/work) and each adopted source root into
 // scratch, which must be a separate folder. Links are refused rather than
 // followed. Returns { sourceRoots, pins }.
@@ -59,7 +71,7 @@ export function copyWorkspace(root, scratch) {
   // The bindings file is read with the plugin's reader before anything is copied, so one it refuses leaves the copy
   // untouched; the copy then holds the bytes it admitted, never the file as it lies by then.
   const bindings = readBindingsSource(root);
-  let copiedFiles = 0, copiedBytes = 0;
+  let copiedFiles = 0, copiedBytes = 0, sidecarCopied = false;
   const count = bytes => {
     copiedFiles++; copiedBytes += bytes;
     assert(copiedFiles <= 10000 && copiedBytes <= 128 * 1024 * 1024, 'scratch input exceeds aggregate bound');
@@ -68,17 +80,22 @@ export function copyWorkspace(root, scratch) {
     const rel = relative(root, resolve(file));
     if (file === work || resolve(file).startsWith(work + sep)) return false;
     if (rel.split(sep).some(p => p === '.git' || p === 'node_modules')) return false;
-    // The entry that is the sidecar, by identity, under whatever spelling the volume reads it: its admitted bytes are
-    // written in its place as .ia/bindings.json, with its access, while the folder is still being filled.
-    if (bindings && dirname(rel) === '.ia' && basename(rel).toLowerCase() === 'bindings.json') {
+    // Any entry named like the sidecar in any case. The one that is the sidecar the reader admitted, unchanged, gets
+    // the admitted bytes written in its place as .ia/bindings.json, with its mode bits, while the folder is still being
+    // filled. Anything else is refused: the sidecar replaced or added since it was read, or another file whose name
+    // differs from it only in case, which a copy on a volume that folds case would read as the sidecar.
+    if (dirname(rel) === '.ia' && basename(rel).toLowerCase() === 'bindings.json') {
       const entry = lstatSync(file, { bigint: true });
-      if (entry.dev === bindings.stat.dev && entry.ino === bindings.stat.ino) {
-        const at = join(scratch, '.ia', 'bindings.json');
-        writeFileSync(at, bindings.bytes, { flag: 'wx', mode: 0o600 });
-        chmodSync(at, Number(bindings.stat.mode & 0o7777n));
-        count(bindings.bytes.length);
-        return false;
-      }
+      const admitted = bindings !== null && !sidecarCopied && entry.dev === bindings.stat.dev && entry.ino === bindings.stat.ino
+        && entry.size === bindings.stat.size && entry.mtimeNs === bindings.stat.mtimeNs && entry.ctimeNs === bindings.stat.ctimeNs;
+      if (!admitted)
+        throw new BindingError(`${file} is not the bindings file this copy read (${basename(rel) === 'bindings.json' ? 'it changed while the workspace was copied' : 'its name differs from the bindings file only in case'}): copy the workspace again${basename(rel) === 'bindings.json' ? '' : ' once it is renamed'}`, 'IA-CORE-BINDINGS-UNSAFE');
+      const at = join(scratch, '.ia', 'bindings.json');
+      writeFileSync(at, bindings.bytes, { flag: 'wx', mode: 0o600 });
+      chmodSync(at, Number(bindings.stat.mode & 0o7777n));
+      count(bindings.bytes.length);
+      sidecarCopied = true;
+      return false;
     }
     const entry = lstatSync(file);
     assert(!entry.isSymbolicLink(), 'source links or junctions require explicit native qualification');
@@ -91,6 +108,8 @@ export function copyWorkspace(root, scratch) {
   } });
   assert(statSync(join(root, '.ia'), { throwIfNoEntry: false })?.isDirectory(), 'workspace has no .ia directory');
   copy(join(root, '.ia'), join(scratch, '.ia'));
+  if (bindings !== null && !sidecarCopied)
+    throw new BindingError(`${join(root, '.ia', 'bindings.json')} went away while the workspace was copied: copy the workspace again`, 'IA-CORE-BINDINGS-UNSAFE');
   const bindingFile = join(root, '.ia', 'workspace.json');
   const binding = existsSync(bindingFile) ? JSON.parse(readFileSync(bindingFile, 'utf8')) : undefined;
   if (binding) assert.equal(binding.version, 1, 'unsupported workspace source-binding version');

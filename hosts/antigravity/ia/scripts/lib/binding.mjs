@@ -84,8 +84,14 @@ function sidecarBytes(root) {
   if (named.size > BigInt(BINDINGS_LIMIT)) throw unsafe(`it holds more than ${BINDINGS_LIMIT} bytes`);
   let fd, closed = false;
   try { fd = openSync(path, READ_FLAGS); } catch (error) {
-    // Gone between the look and the open: no sidecar, as the IA runtime reads it.
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    // A failed open is judged by what is at the name then, as the IA runtime judges it: nothing there is no sidecar;
+    // a link (an open that follows links finds nothing behind a dangling one) or anything else is refused as such.
+    let there;
+    try { there = lstatOrNull(path); } catch { there = undefined; }
+    if (there === null && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return null;
+    if (there?.isSymbolicLink()) throw unsafe('it is a link');
+    if (there && !there.isFile()) throw unsafe('it is not a regular file');
+    if (there && there.nlink !== 1n) throw unsafe('it is a second name for another file');
     throw unsafe(`it cannot be opened: ${reasonOf(error)}`);
   }
   try {
@@ -120,7 +126,7 @@ function sidecarBytes(root) {
     const read = bytes.subarray(0, length);
     closed = true;
     try { closeSync(fd); } catch (error) { throw unsafe(`it cannot be closed: ${reasonOf(error)}`); }
-    return { bytes: read, stat: opened };
+    return { bytes: read, stat: after };
   } finally {
     // After a refusal, the close has nothing to add to it.
     if (!closed) try { closeSync(fd); } catch { /* the refusal stands */ }
@@ -133,9 +139,17 @@ function checkBinding(value, where) {
   return { kit: value.kit, capability: value.capability, ...(value.profile ? { profile: value.profile } : {}) };
 }
 
-// The parsed sidecar, or null when the repository has none.
+// What a command read, carried to its write: the file as it was once read. Not enumerable, so the bindings a command
+// changes carry it, and a copy made with a spread does not.
+const READ_AS = Symbol('the sidecar as it was read');
+
+// The parsed sidecar, or null when the repository has none. It carries the file as it was read, so writeBindings can
+// refuse to write over a sidecar changed since.
 export function readBindings(root) {
-  return readBindingsSource(root)?.data ?? null;
+  const source = readBindingsSource(root);
+  if (source === null) return null;
+  Object.defineProperty(source.data, READ_AS, { value: source.stat });
+  return source.data;
 }
 
 // The sidecar as it was read, its exact bytes and what they hold, or null when the repository has none: what a copy of
@@ -197,6 +211,12 @@ export function writeBindings(root, data) {
     if (!existing.isFile()) throw unsafe('it is not a regular file');
     if (existing.nlink !== 1n) throw unsafe('it is a second name for another file');
   }
+  // Only over the sidecar the command read, or where it found none: an edit saved since is never lost.
+  const readAs = data?.[READ_AS] ?? null;
+  const changed = why => new BindingError(`${path} ${why} this command read it: run the command again`, 'IA-CORE-BINDINGS-CHANGED');
+  if (readAs === null && existing !== null) throw changed('was written since');
+  if (readAs !== null && existing === null) throw changed('was removed since');
+  if (readAs !== null && (!same(existing, readAs) || existing.size !== readAs.size || existing.mtimeNs !== readAs.mtimeNs || existing.ctimeNs !== readAs.ctimeNs)) throw changed('changed since');
   let fd, closed = false;
   try { fd = openSync(path, existing === null ? CREATE_FLAGS : WRITE_FLAGS, 0o666); } catch (error) { throw unsafe(`it cannot be written: ${reasonOf(error)}`); }
   try {

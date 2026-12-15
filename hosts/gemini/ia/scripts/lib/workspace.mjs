@@ -1,7 +1,7 @@
 // Shared by the entry scripts: the IA workspace that holds a folder, the scope
 // key an entry point's activity states to `ia position`, and a small argv
 // parser (long options only, no shell, no free text).
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 export class UsageError extends Error {
@@ -14,6 +14,9 @@ export function findWorkspace(from) {
   try { dir = realpathSync.native(dir); } catch { /* keep the given path */ }
   for (let i = 0; i < 64; i++) {
     if (existsSync(join(dir, '.ia', 'src'))) return dir;
+    // A .ia that is a link, even one with nothing behind it, makes this folder the one a command meant: its reader
+    // refuses the link, rather than discovery passing it by for an enclosing workspace.
+    try { if (lstatSync(join(dir, '.ia')).isSymbolicLink()) return dir; } catch { /* nothing there */ }
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
