@@ -356,6 +356,33 @@ test('a command refuses to write over a sidecar that changed, appeared or went a
   assert.ok(!existsSync(sidecar));
 });
 
+test('a command refuses to write over a sidecar another command wrote in place between its look and its open, and that edit stays', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const inode = statSync(sidecar).ino;
+  const first = readThen(repo, { 'work.task': [B] });
+  const opener = fs.openSync;
+  let raced = false;
+  t.mock.method(fs, 'openSync', function (path, ...rest) {
+    if (path === sidecar && !raced) {
+      // Once the first command has looked at the sidecar and before it opens it, a second one binds another key,
+      // written in place on the same file.
+      raced = true;
+      const second = readBindings(repo);
+      second.bindings = { ...second.bindings, 'knowledge.*': [A] };
+      writeBindings(repo, second);
+    }
+    return opener.call(this, path, ...rest);
+  });
+  syncBuiltinESMExports();
+  let refused;
+  try { writeBindings(repo, first); } catch (error) { refused = error; } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.equal(statSync(sidecar).ino, inode, 'both commands wrote the same file');
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [A], 'knowledge.*': [A] }, "the second command's edit stays");
+  assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-CHANGED' && /changed since this command read it: run the command again/.test(refused.message), refused?.message);
+});
+
 test('the reader refuses a file whose opened size is past the bound before it allocates or reads a byte', t => {
   const dir = sandbox(t);
   const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });

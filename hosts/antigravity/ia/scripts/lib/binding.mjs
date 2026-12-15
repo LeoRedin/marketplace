@@ -228,7 +228,9 @@ export function writeBindings(root, data) {
   try { made = lstatOrNull(folder); existing = made?.isDirectory() && !made.isSymbolicLink() ? lstatOrNull(path) : null; } catch (error) { throw unsafe(`it cannot be read: ${reasonOf(error)}`); }
   if (made === null || made.isSymbolicLink() || !made.isDirectory() || (parent !== null && !same(made, parent))) throw unsafe(made?.isSymbolicLink() ? '.ia is a link or junction' : '.ia is not the folder it was');
   if (existing !== null) judgeName(existing, unsafe);
-  // Only over the sidecar the command read, or where it found none: an edit saved since is never lost.
+  // Only over the sidecar the command read, or where it found none, looked at here and again through the descriptor
+  // before it is truncated: an edit saved before then is never lost. The write is in place and takes no lock, so one
+  // saved between that last look and the write can be.
   const readAs = data?.[READ_AS] ?? null;
   const changed = why => new BindingError(`${path} ${why} this command read it: run the command again`, 'IA-CORE-BINDINGS-CHANGED');
   if (readAs === null && existing !== null) throw changed('was written since');
@@ -246,6 +248,9 @@ export function writeBindings(root, data) {
       if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now) || (existing !== null && !same(opened, existing))
         || !stillFolder(folderNow, made))
         throw unsafe(existing === null ? 'it changed while it was created: nothing was written, and an empty file may be left where .ia led then' : 'it changed while it was opened');
+      // The same file may have been written in place since the look above, by another command: the opened file must
+      // still be the sidecar as this command read it.
+      if (readAs !== null && !sameAsRead(opened, readAs)) throw changed('changed since');
       if (existing !== null) ftruncateSync(fd, 0);
       let count = 0;
       while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
