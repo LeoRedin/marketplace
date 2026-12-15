@@ -37,7 +37,7 @@
     },
     {
       "path": "plugins/ia/README.md",
-      "sha256": "b36b2d22aba0e23c325658962c4c1b17470c26b95f5036ae47a1331a8cf14843"
+      "sha256": "c775051eece4584c2947114eaec523601655bca098d260bf4925e925948cf1e5"
     },
     {
       "path": "plugins/ia/agents/checker.md",
@@ -1097,7 +1097,7 @@
     },
     {
       "path": "plugins/ia/scripts/bootstrap.mjs",
-      "sha256": "a37ec4a53f1ec14320719d57d68305626bc93dbf5a2a933b44d1296c745d62fa"
+      "sha256": "d0e9546f4470cc070c16f77102904283b522e025f0df2b29efa82f38380cd218"
     },
     {
       "path": "plugins/ia/scripts/ceiling.mjs",
@@ -1149,7 +1149,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/binding.mjs",
-      "sha256": "6045a6f1193381c7d7537de4f5611932f96990b8df1d1938cceaf5731ede3348"
+      "sha256": "8ea86654cb589f8b4aa62dd04d6812ad31a5651bb9afa75f1622ac55955668aa"
     },
     {
       "path": "plugins/ia/scripts/lib/ceiling.mjs",
@@ -1209,7 +1209,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/kit-ops.mjs",
-      "sha256": "ef5e130a4ce9a49939f6cfb5ba112f291660c17e7d3ff5f0ea5a4810a5273f13"
+      "sha256": "c9c0c434a064f4f15e4de6403cc4401cc8e455e01df97909afdd590309d206a1"
     },
     {
       "path": "plugins/ia/scripts/lib/kit.mjs",
@@ -1217,7 +1217,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/method-check.mjs",
-      "sha256": "eda29435fd9b6b3f3009488ad7a45d6347817beecc039f17feb02e5e8ace3edc"
+      "sha256": "e1b3b9e433ef55ce39b7e960a5d5db024ff127060f66d9bbbc8bac30a9711812"
     },
     {
       "path": "plugins/ia/scripts/lib/method-closure.mjs",
@@ -1273,7 +1273,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/scratch.mjs",
-      "sha256": "d51281c9fe84260f5d88864ebea5c6dc4589f6959264628f3791971d7b9a48ab"
+      "sha256": "7def48a65f111a9060e977c75ead3a7796dbcdb675d030f7f6cf2471e6793ec2"
     },
     {
       "path": "plugins/ia/scripts/lib/trust.mjs",
@@ -1281,7 +1281,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/workspace.mjs",
-      "sha256": "13dd3d0371c3511b2f93c41965cf245f14553ca39819eecb4bb76fcdd6edc98a"
+      "sha256": "63eacf4f5d4defc8bc4394fb66a0349e6456e9e725f905fc2bb3d019655fe76c"
     },
     {
       "path": "plugins/ia/scripts/method-advise.mjs",
