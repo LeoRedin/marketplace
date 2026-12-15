@@ -18,7 +18,7 @@
 // name of another file or anything but a regular file, at most BINDINGS_LIMIT
 // bytes, and exact UTF-8.
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readSync, statSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export const ENTRIES = ['work', 'delivery', 'knowledge'];
 // A retired entry point and the one that took its place.
@@ -29,7 +29,9 @@ export class BindingError extends Error {
   constructor(message, code, extra = {}) { super(message); this.code = code; Object.assign(this, extra); }
 }
 
-export const bindingsPath = root => join(root, '.ia', 'bindings.json');
+// The sidecar's name in .ia, and its full path.
+const SIDECAR = 'bindings.json';
+export const bindingsPath = root => join(root, '.ia', SIDECAR);
 // The most bytes the sidecar may hold: the workspace metadata bound the IA runtime reads it within.
 export const BINDINGS_LIMIT = 4 * 1024 * 1024;
 // Read-only, never through a final link where the platform can refuse one, never waiting on a FIFO, never making a
@@ -220,11 +222,14 @@ export function bindingsBytes(root, data) {
 // Writes the sidecar in place, as one whole file the reader admits, through a descriptor checked to be the sidecar: a
 // result over BINDINGS_LIMIT bytes, a root that is not a folder or a linked .ia is refused before anything is touched;
 // a sidecar there must be a regular file with one name, is opened to write without following a link (and refused when
-// the process may not write it), and must be the file its name holds; a new one is created only where nothing is. Right
-// after the open, before a byte is written, .ia must still be the folder looked at. The file keeps its owner, access and
-// permissions, as an ordinary save does. After the write the file, .ia and the root are checked again. Commands read the
-// sidecar before they write it, so one the reader refuses is never written.
+// the process may not write it), and must be the file its name holds; a new one is created only where nothing is. The
+// file is opened, or created, by its name in the .ia checked, held as the working folder. Right after the open, before a
+// byte is written, .ia must still be the folder looked at. The file keeps its owner, access and permissions, as an
+// ordinary save does. After the write the file, .ia and the root are checked again. Commands read the sidecar before
+// they write it, so one the reader refuses is never written.
 export function writeBindings(root, data) {
+  // Every name below is absolute, since the file itself is opened with .ia as the working folder.
+  root = resolve(root);
   const path = bindingsPath(root);
   const unsafe = why => unsafeError(path, why);
   const bytes = bindingsBytes(root, data);
@@ -243,37 +248,53 @@ export function writeBindings(root, data) {
   if (readAs === null && existing !== null) throw changed('was written since');
   if (readAs !== null && existing === null) throw changed('was removed since');
   if (readAs !== null && !sameAsRead(existing, readAs)) throw changed('changed since');
+  // Node has no openat, so the .ia checked becomes the working folder, which the process holds by identity rather than
+  // by name, and the file is opened, or created, by its name there: a .ia replaced after the checks below cannot take
+  // the file elsewhere. The folder entered must be the .ia looked at, still at its name, in the workspace root, before
+  // anything is opened. The section is synchronous, and the commands that write the sidecar run nothing asynchronous;
+  // the previous working folder is restored after it. On Windows, Node opens a relative name through the working
+  // folder's path, so there these checks are by name.
+  let back;
+  try { back = process.cwd(); } catch (error) { throw unsafe(`the working folder cannot be read: ${reasonOf(error)}`); }
+  try { process.chdir(folder); } catch (error) { throw unsafe(`.ia cannot be entered: ${reasonOf(error)}`); }
   let fd, closed = false, written = false;
-  try { fd = openSync(path, existing === null ? CREATE_FLAGS : WRITE_FLAGS, 0o666); } catch (error) { throw unsafe(`it cannot be written: ${reasonOf(error)}`); }
   try {
+    let here, named, above;
+    try { here = statSync('.', { bigint: true }); named = lstatOrNull(folder); above = statSync('..', { bigint: true }); } catch (error) { throw unsafe(`.ia cannot be read: ${reasonOf(error)}`); }
+    if (!same(here, made) || !stillFolder(named, made)) throw unsafe('.ia is not the folder it was');
+    if (!same(above, rootStat)) throw unsafe('.ia is not in the workspace root it was');
+    try { fd = openSync(SIDECAR, existing === null ? CREATE_FLAGS : WRITE_FLAGS, 0o666); } catch (error) { throw unsafe(`it cannot be written: ${reasonOf(error)}`); }
     try {
-      // Before a byte is written, the file opened must be the one its name holds, and .ia the folder looked at: a .ia
-      // swapped for a link while the file was opened would take the bytes where the link leads. A new sidecar is
-      // created empty, and a refusal here leaves it as it is, where .ia led then: removing it by name could remove
-      // another file.
-      const opened = fstatSync(fd, { bigint: true }), now = lstatOrNull(path), folderNow = lstatOrNull(folder);
-      if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now) || (existing !== null && !same(opened, existing))
-        || !stillFolder(folderNow, made))
-        throw unsafe(existing === null ? 'it changed while it was created: nothing was written, and an empty file may be left where .ia led then' : 'it changed while it was opened');
-      // The same file may have been written in place since the look above, by another command: the opened file must
-      // still be the sidecar as this command read it.
-      if (readAs !== null && !sameAsRead(opened, readAs)) throw changed('changed since');
-      if (existing !== null) ftruncateSync(fd, 0);
-      let count = 0;
-      while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
-      written = true;
-      const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder), rootAgain = statSync(root, { bigint: true });
-      if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened)
-        || !stillFolder(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written, and may already hold the new bindings');
-    } catch (error) {
-      if (error instanceof BindingError) throw error;
-      // Once the bytes are out, a check that cannot be made leaves the file as written: the refusal says so, with its cause.
-      throw unsafe(written ? `it cannot be checked once written: ${reasonOf(error)}, and may already hold the new bindings` : `it cannot be written: ${reasonOf(error)}`);
+      try {
+        // Before a byte is written, the file opened must be the one its name holds, and .ia the folder looked at. A new
+        // sidecar is created empty, in the .ia checked, and a refusal here leaves it as it is: removing it by name could
+        // remove another file.
+        const opened = fstatSync(fd, { bigint: true }), now = lstatOrNull(path), folderNow = lstatOrNull(folder);
+        if (!opened.isFile() || opened.nlink !== 1n || now === null || now.isSymbolicLink() || !same(opened, now) || (existing !== null && !same(opened, existing))
+          || !stillFolder(folderNow, made))
+          throw unsafe(existing === null ? 'it changed while it was created: nothing was written, and an empty file may be left in the .ia it checked' : 'it changed while it was opened');
+        // The same file may have been written in place since the look above, by another command: the opened file must
+        // still be the sidecar as this command read it.
+        if (readAs !== null && !sameAsRead(opened, readAs)) throw changed('changed since');
+        if (existing !== null) ftruncateSync(fd, 0);
+        let count = 0;
+        while (count < bytes.length) count += writeSync(fd, bytes, count, bytes.length - count, count);
+        written = true;
+        const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder), rootAgain = statSync(root, { bigint: true });
+        if (after.size !== BigInt(bytes.length) || after.nlink !== 1n || again === null || again.isSymbolicLink() || !same(again, opened)
+          || !stillFolder(folderAgain, made) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was written, and may already hold the new bindings');
+      } catch (error) {
+        if (error instanceof BindingError) throw error;
+        // Once the bytes are out, a check that cannot be made leaves the file as written: the refusal says so, with its cause.
+        throw unsafe(written ? `it cannot be checked once written: ${reasonOf(error)}, and may already hold the new bindings` : `it cannot be written: ${reasonOf(error)}`);
+      }
+      closed = true;
+      try { closeSync(fd); } catch (error) { throw unsafe(`it cannot be closed: ${reasonOf(error)}`); }
+    } finally {
+      if (!closed) try { closeSync(fd); } catch { /* the refusal stands */ }
     }
-    closed = true;
-    try { closeSync(fd); } catch (error) { throw unsafe(`it cannot be closed: ${reasonOf(error)}`); }
   } finally {
-    if (!closed) try { closeSync(fd); } catch { /* the refusal stands */ }
+    try { process.chdir(back); } catch (error) { throw unsafe(`the working folder ${back} cannot be entered again: ${reasonOf(error)}`); }
   }
   return path;
 }

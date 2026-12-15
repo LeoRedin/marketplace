@@ -89,6 +89,9 @@ const folderLink = (target, at) => symlinkSync(target, at, process.platform === 
 const removeLink = at => {
   try { fs.unlinkSync(at); } catch (error) { if (error.code !== 'EPERM' && error.code !== 'EISDIR') throw error; fs.rmdirSync(at); }
 };
+// Whether an open is of the sidecar: the reader opens it by its full path, the writer by its name in .ia, which it holds
+// as its working folder.
+const isSidecar = (path, sidecar) => path === sidecar || path === 'bindings.json';
 
 test('the sidecar is read only as a file of the workspace: a second name, a folder, a linked .ia or more than 4 MiB refuse IA-CORE-BINDINGS-UNSAFE and bind nothing', t => {
   const dir = sandbox(t);
@@ -238,7 +241,7 @@ test("writeBindings refuses when another file takes the sidecar's name between i
   const original = fs.openSync;
   let swaps = 0;
   t.mock.method(fs, 'openSync', function (path, ...rest) {
-    if (path === sidecar && ++swaps === 1) {
+    if (isSidecar(path, sidecar) && ++swaps === 1) {
       // The old file stays alive under another name, so the new one cannot reuse its inode.
       fs.renameSync(sidecar, join(dir, 'kept-aside.json'));
       fs.writeFileSync(sidecar, swapped);
@@ -297,7 +300,7 @@ test('a check that throws once the bytes are out says the file may already hold 
   assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] }, 'the file written holds the new bindings');
 });
 
-test('writeBindings looks at .ia again right after its open, so a .ia swapped for a link to an outside folder then gets no byte written there', t => {
+test('a .ia swapped for a link once the writer holds it gets no file: the file is opened or created in the .ia checked, and the write is refused', t => {
   const dir = sandbox(t);
   for (const existing of [false, true]) {
     const base = join(dir, existing ? 'existing' : 'created');
@@ -306,25 +309,99 @@ test('writeBindings looks at .ia again right after its open, so a .ia swapped fo
     mkdirSync(outside);
     const data = existing ? readThen(repo, { 'work.task': [B] }) : { bindings: { 'work.task': [B] }, precedence: [], defaults: {} };
     const held = existing ? readFileSync(sidecar, 'utf8') : '';
-    const opener = fs.openSync;
+    const cwd = process.cwd(), opener = fs.openSync;
+    let pinned = false;
     t.mock.method(fs, 'openSync', function (path, ...rest) {
-      if (path === sidecar) {
-        // Between the writer's look and its open, .ia becomes a link to an outside folder, which holds the sidecar the
-        // command read when there was one: the same file, moved outside.
-        renameSync(folder, aside);
-        if (existing) renameSync(join(aside, 'bindings.json'), join(outside, 'bindings.json'));
-        folderLink(outside, folder);
+      if (isSidecar(path, sidecar)) {
+        // Once the writer holds .ia and before it opens the file, .ia becomes a link to an outside folder. Windows
+        // refuses to rename a folder that is a working folder, so there .ia stays as it is.
+        try { renameSync(folder, aside); folderLink(outside, folder); } catch (error) {
+          if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw error;
+          pinned = true;
+        }
       }
       return opener.call(this, path, ...rest);
     });
     syncBuiltinESMExports();
     let refused;
     try { writeBindings(repo, data); } catch (error) { refused = error; } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-    const where = existing ? 'the sidecar read, moved outside' : 'a new file created outside';
-    assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-UNSAFE', `${where}: refused`);
-    assert.equal(readFileSync(join(outside, 'bindings.json'), 'utf8'), held, `${where}: no byte of the bindings is written outside`);
-    assert.match(refused.message, existing ? /\(it changed while it was opened\)/ : /\(it changed while it was created: nothing was written, and an empty file may be left where \.ia led then\)/, where);
+    const where = existing ? 'the sidecar read' : 'a new file';
+    assert.equal(process.cwd(), cwd, `${where}: the working folder is restored`);
+    assert.ok(!existsSync(join(outside, 'bindings.json')), `${where}: no file appears where .ia led`);
+    if (pinned) { assert.equal(refused, undefined, `${where}: written in the .ia that could not be swapped`); continue; }
+    assert.ok(refused instanceof BindingError && refused.code === 'IA-CORE-BINDINGS-UNSAFE', `${where}: ${refused?.message}`);
+    assert.equal(readFileSync(join(aside, 'bindings.json'), 'utf8'), held, existing ? 'the sidecar in the .ia checked is left as it was' : 'the new file is created, empty, in the .ia checked');
+    assert.match(refused.message, existing ? /\(it changed while it was opened\)/ : /\(it changed while it was created: nothing was written, and an empty file may be left in the \.ia it checked\)/, where);
   }
+});
+
+test('the writer holds the .ia it checked before it creates anything: a .ia replaced after its last look, or a root replaced around it, gets no file', t => {
+  const dir = sandbox(t);
+  // Each replacement returns where .ia led after it and where the .ia checked went.
+  const replacements = {
+    // .ia becomes a link to an outside folder.
+    link: (repo, base) => { renameSync(join(repo, '.ia'), join(base, 'ia-aside')); folderLink(join(base, 'outside'), join(repo, '.ia')); return [join(base, 'outside'), join(base, 'ia-aside')]; },
+    // .ia becomes a link to the .ia checked, renamed inside the root.
+    linked: repo => { renameSync(join(repo, '.ia'), join(repo, 'ia-real')); folderLink(join(repo, 'ia-real'), join(repo, '.ia')); return [join(repo, 'ia-real'), join(repo, 'ia-real')]; },
+    // The root becomes a link to an outside folder, to which the .ia checked moved.
+    root: (repo, base) => {
+      renameSync(repo, join(base, 'repo-aside'));
+      renameSync(join(base, 'repo-aside', '.ia'), join(base, 'outside', '.ia'));
+      folderLink(join(base, 'outside'), repo);
+      return [join(base, 'outside', '.ia'), join(base, 'outside', '.ia')];
+    },
+  };
+  for (const [kind, replace] of Object.entries(replacements)) {
+    const base = join(dir, kind);
+    const repo = makeRepo(join(base, 'repo'));
+    mkdirSync(join(base, 'outside'));
+    const sidecar = join(repo, '.ia', 'bindings.json');
+    const cwd = process.cwd(), looker = fs.lstatSync;
+    let led = null;
+    t.mock.method(fs, 'lstatSync', function (path, ...rest) {
+      // Right after the writer's last look at the name, before it holds .ia.
+      try { return looker.call(this, path, ...rest); } finally { if (path === sidecar && led === null) led = replace(repo, base); }
+    });
+    syncBuiltinESMExports();
+    let refused;
+    try { writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} }); } catch (error) { refused = error; } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.equal(process.cwd(), cwd, `${kind}: the working folder is restored`);
+    for (const at of led) assert.ok(!existsSync(join(at, 'bindings.json')), `${kind}: no file appears in ${at}`);
+    assert.ok(unsafe(kind === 'root' ? /\(\.ia is not in the workspace root it was\)/ : /\(\.ia is not the folder it was\)/)(refused), `${kind}: ${refused?.message}`);
+  }
+});
+
+test('the writer takes a workspace root named relative to the working folder, which it leaves as it was', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const data = readThen(repo, { 'work.task': [B] });
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try { writeBindings('repo', data); assert.equal(process.cwd(), dir); } finally { process.chdir(cwd); }
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [B] });
+});
+
+test('the writer checks that the folder it entered is the .ia it checked, even when .ia is put back right after it entered', { skip: process.platform === 'win32' && "Windows resolves '.' through the working folder's path" }, t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'));
+  const folder = join(repo, '.ia');
+  mkdirSync(join(repo, 'other'));
+  const cwd = process.cwd(), enter = process.chdir;
+  let entered = false;
+  t.mock.method(process, 'chdir', function (at) {
+    if (at !== folder || entered) return enter.call(this, at);
+    // .ia leads to another folder of the root as the writer enters it, and is put back right after.
+    entered = true;
+    renameSync(folder, join(dir, 'ia-aside'));
+    folderLink(join(repo, 'other'), folder);
+    try { return enter.call(this, at); } finally { removeLink(folder); renameSync(join(dir, 'ia-aside'), folder); }
+  });
+  let refused;
+  try { writeBindings(repo, { bindings: { 'work.task': [B] }, precedence: [], defaults: {} }); } catch (error) { refused = error; } finally { t.mock.restoreAll(); }
+  assert.equal(process.cwd(), cwd, 'the working folder is restored');
+  assert.ok(entered, 'the writer entered .ia');
+  assert.ok(!existsSync(join(repo, 'other', 'bindings.json')) && !existsSync(join(folder, 'bindings.json')), 'no file is created');
+  assert.ok(unsafe(/\(\.ia is not the folder it was\)/)(refused), refused?.message);
 });
 
 test('every command that writes the sidecar refuses one the reader refuses, and leaves it as it was', t => {
@@ -390,7 +467,7 @@ test('a command refuses to write over a sidecar another command wrote in place b
   const opener = fs.openSync;
   let raced = false;
   t.mock.method(fs, 'openSync', function (path, ...rest) {
-    if (path === sidecar && !raced) {
+    if (isSidecar(path, sidecar) && !raced) {
       // Once the first command has looked at the sidecar and before it opens it, a second one binds another key,
       // written in place on the same file.
       raced = true;
@@ -538,7 +615,7 @@ test('the writer opens the sidecar without following a final link, waiting on a 
   const original = fs.openSync;
   const flags = [];
   t.mock.method(fs, 'openSync', function (path, flag, ...rest) {
-    if (path === sidecar) flags.push(flag);
+    if (isSidecar(path, sidecar)) flags.push(flag);
     return original.call(this, path, flag, ...rest);
   });
   syncBuiltinESMExports();
