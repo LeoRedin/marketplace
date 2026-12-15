@@ -160,14 +160,14 @@ export function context(root, env = process.env, extras = []) {
   lines.push(kits.length ? `Kits installed: ${kits.map(k => `${k.id}@${k.version}`).join(', ')}.` : 'Kits installed: none (.ia/distributions.lock.json pins no kit; node "<plugin>/scripts/kit.mjs" list shows what this plugin carries).');
   const uncarried = carried ? kits.filter(k => !carried.has(k.id)).map(k => k.id) : [];
   if (uncarried.length) lines.push(`Kit bytes this plugin does not carry: ${uncarried.join(', ')}; only an operation that needs one of them refuses.`);
-  let bindings = null;
-  try { bindings = readBindings(root); } catch (error) { lines.push(`.ia/bindings.json is malformed: ${error.message}`); }
+  let bindings = null, refused = false;
+  try { bindings = readBindings(root); } catch (error) { refused = true; lines.push(`.ia/bindings.json is refused (${error.code ?? 'IA-CORE-BINDINGS-MALFORMED'}): ${error.message}`); }
   let bound = null;
   if (bindings) {
     const keys = Object.keys(bindings.bindings).length ? boundKeys(bindings) : 'no keys';
     const defaults = Object.keys(bindings.defaults);
     bound = { head: 'Bindings (.ia/bindings.json): ', keys, rest: `${defaults.length ? `; defaults for ${defaults.join(', ')}` : ''}${bindings.precedence.length ? `; precedence ${bindings.precedence.join(' > ')}` : ''}.` };
-  } else if (!existsSync(join(root, '.ia', 'bindings.json'))) lines.push('Bindings: no .ia/bindings.json, so no method is bound; only an operation that needs a method refuses with IA-CORE-NO-METHOD until kit.mjs bind <kit> --install --apply installs a kit and writes the keys it recommends (kit.mjs list shows the kits); reading, building, testing and editing continue.');
+  } else if (!refused) lines.push('Bindings: no .ia/bindings.json, so no method is bound; only an operation that needs a method refuses with IA-CORE-NO-METHOD until kit.mjs bind <kit> --install --apply installs a kit and writes the keys it recommends (kit.mjs list shows the kits); reading, building, testing and editing continue.');
   const plugin = (env.CLAUDE_PLUGIN_ROOT || fileURLToPath(new URL('..', import.meta.url))).replace(/\\/g, '/').replace(/\/+$/, '');
   // Three newlines join the head, the sentence, the marker and the resolve instruction.
   // The not-installed notice is reserved too: it follows the head and the optional lines, and nothing cuts it.

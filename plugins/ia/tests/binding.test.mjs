@@ -6,12 +6,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { BindingError, readBindings, selectBinding } from '../scripts/lib/binding.mjs';
+import { BINDINGS_LIMIT, BindingError, readBindings, selectBinding, writeBindings } from '../scripts/lib/binding.mjs';
 import { envFor, makeKit, makeRepo, run, sandbox } from './helpers/fixtures.mjs';
 
 const A = { kit: 'inventarch/a-kit', capability: 'a-review' };
@@ -127,6 +127,58 @@ test('a FIFO at the sidecar is refused at once, never waited on', { skip: proces
   const script = `import(${JSON.stringify(module)}).then(m => { try { m.readBindings(${JSON.stringify(repo)}); console.log('read'); } catch (e) { console.log(e.code, /not a regular file/.test(e.message)); } });`;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 5000, encoding: 'utf8' });
   assert.equal(child.stdout.trim(), 'IA-CORE-BINDINGS-UNSAFE true', child.stderr || `signal ${child.signal}`);
+});
+
+test('the sidecar holds at most 4 MiB: exactly 4,194,304 bytes are read, one more refuses', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'));
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const json = JSON.stringify({ format: 1, bindings: { 'work.task': A } });
+  assert.equal(BINDINGS_LIMIT, 4_194_304);
+  writeFileSync(sidecar, json + ' '.repeat(4_194_304 - json.length));
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [A] });
+  writeFileSync(sidecar, json + ' '.repeat(4_194_305 - json.length));
+  assert.throws(() => readBindings(repo), unsafe(/more than 4194304 bytes/));
+});
+
+test('a folder the reader cannot search, and a root that is not a folder, refuse IA-CORE-BINDINGS-UNSAFE, not a filesystem error', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions that bind the reader' }, t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  chmodSync(join(repo, '.ia'), 0o000);
+  // Searchable again even when an assertion stops the test, so the sandbox can be removed.
+  t.after(() => { try { chmodSync(join(repo, '.ia'), 0o755); } catch { /* removed already */ } });
+  assert.throws(() => readBindings(repo), unsafe(/EACCES/));
+  chmodSync(join(repo, '.ia'), 0o755);
+  assert.throws(() => readBindings(join(dir, 'missing')), unsafe(/workspace root/));
+  writeFileSync(join(dir, 'file-root'), '');
+  assert.throws(() => readBindings(join(dir, 'file-root')), unsafe(/the workspace root is not a folder/));
+  assert.equal(readBindings(join(dir, 'temp')), null, 'a folder without .ia has no sidecar');
+});
+
+test('writeBindings replaces a link at the name instead of writing through it, and refuses a linked .ia or an oversize result, changing nothing', { skip: !fileLinks && 'file links need a privilege on Windows' }, t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'));
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const outside = join(dir, 'outside.json');
+  writeFileSync(outside, 'outside\n');
+  symlinkSync(outside, sidecar, 'file');
+  const data = { bindings: { 'work.task': [A] }, precedence: [], defaults: {} };
+  writeBindings(repo, data);
+  assert.equal(readFileSync(outside, 'utf8'), 'outside\n', 'the link target is untouched');
+  assert.ok(lstatSync(sidecar).isFile(), 'the name now holds a regular file');
+  assert.deepEqual(readBindings(repo).bindings, { 'work.task': [A] });
+  // A result past the bound is refused before the file is touched.
+  const before = readFileSync(sidecar, 'utf8');
+  const huge = { bindings: { 'work.task': Array.from({ length: 60_000 }, (_, i) => ({ kit: `inventarch/kit-${i}`, capability: 'x'.repeat(40) })) }, precedence: [], defaults: {} };
+  assert.throws(() => writeBindings(repo, huge), unsafe(/more than 4194304 bytes/));
+  assert.equal(readFileSync(sidecar, 'utf8'), before);
+  // .ia reached through a junction: nothing is written behind it.
+  const elsewhere = join(dir, 'elsewhere');
+  renameSync(join(repo, '.ia'), elsewhere);
+  rmSync(join(elsewhere, 'bindings.json'));
+  symlinkSync(elsewhere, join(repo, '.ia'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => writeBindings(repo, data), unsafe(/\.ia is a link or junction/));
+  assert.ok(!existsSync(join(elsewhere, 'bindings.json')));
 });
 
 test('a sidecar that is not exact UTF-8, or is JSON of another shape, refuses IA-CORE-BINDINGS-MALFORMED', t => {

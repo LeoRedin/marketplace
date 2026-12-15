@@ -17,8 +17,9 @@
 // reads it: never through a link or junction (.ia included), never a second
 // name of another file or anything but a regular file, at most BINDINGS_LIMIT
 // bytes, and exact UTF-8.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const ENTRIES = ['work', 'delivery', 'knowledge'];
 // A retired entry point and the one that took its place.
@@ -32,8 +33,15 @@ export class BindingError extends Error {
 export const bindingsPath = root => join(root, '.ia', 'bindings.json');
 // The most bytes the sidecar may hold: the workspace metadata bound the IA runtime reads it within.
 export const BINDINGS_LIMIT = 4 * 1024 * 1024;
-// Read-only, never through a final link where the platform can refuse one, never waiting on a FIFO.
-const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+// Read-only, never through a final link where the platform can refuse one, never waiting on a FIFO, never making a
+// terminal the process's own.
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
+// A new file of its own, never one already there and never through a link.
+const CREATE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0) | (constants.O_NOCTTY ?? 0);
+
+const unsafeError = (path, why) => new BindingError(`${path} is not a file of this workspace (${why}): replace it, or the link or junction on its way, with a regular file or folder inside the workspace; the file holds at most ${BINDINGS_LIMIT} bytes`, 'IA-CORE-BINDINGS-UNSAFE');
+const reasonOf = error => error?.code ?? error?.message;
+const same = (a, b) => a.dev === b.dev && a.ino === b.ino;
 
 // What a name is now, or null when nothing is there (a path through a file included).
 function lstatOrNull(path) {
@@ -43,44 +51,63 @@ function lstatOrNull(path) {
   }
 }
 
-// The sidecar's bytes, or null when the repository has none. .ia and the file
-// are reached through no link or junction, so a link there refuses even with
-// nothing behind it; the file is a regular file with one name and at most
-// BINDINGS_LIMIT bytes. It is opened before its bytes are trusted, judged
-// through that descriptor, and stated again after it is read, so a file put
-// in its place meanwhile is refused, never read.
+// The workspace root and its .ia folder as they are now. The root must be a folder (reached through any links above
+// it, as discovery canonicalized it); .ia must not be a link or junction, and is null when there is none.
+function folders(root, path) {
+  let rootStat, parent;
+  try { rootStat = statSync(root, { bigint: true }); } catch (error) { throw unsafeError(path, `the workspace root cannot be read: ${reasonOf(error)}`); }
+  if (!rootStat.isDirectory()) throw unsafeError(path, 'the workspace root is not a folder');
+  const folder = join(root, '.ia');
+  try { parent = lstatOrNull(folder); } catch (error) { throw unsafeError(path, `.ia cannot be read: ${reasonOf(error)}`); }
+  if (parent !== null && parent.isSymbolicLink()) throw unsafeError(path, '.ia is a link or junction');
+  return { rootStat, folder, parent };
+}
+
+// The sidecar's bytes, or null when the repository has none. .ia and the file are reached through no link or
+// junction, so a link there refuses even with nothing behind it; the file is a regular file with one name and at most
+// BINDINGS_LIMIT bytes. It is opened before its bytes are trusted, judged through that descriptor, and the file, .ia
+// and the root are stated again after it is read, so a file put in its place meanwhile is refused, never read. Every
+// failure on the way is IA-CORE-BINDINGS-UNSAFE, naming its cause.
 function sidecarBytes(root) {
-  const folder = join(root, '.ia'), path = bindingsPath(root);
-  const unsafe = why => new BindingError(`${path} is not a file of this workspace (${why}): replace it, or the link or junction on its way, with a regular file or folder inside the workspace; the file holds at most ${BINDINGS_LIMIT} bytes`, 'IA-CORE-BINDINGS-UNSAFE');
-  const parent = lstatOrNull(folder);
-  if (parent === null) return null;
-  if (parent.isSymbolicLink()) throw unsafe('.ia is a link or junction');
-  if (!parent.isDirectory()) return null;
-  const named = lstatOrNull(path);
+  const path = bindingsPath(root);
+  const unsafe = why => unsafeError(path, why);
+  const { rootStat, folder, parent } = folders(root, path);
+  if (parent === null || !parent.isDirectory()) return null;
+  let named;
+  try { named = lstatOrNull(path); } catch (error) { throw unsafe(`it cannot be read: ${reasonOf(error)}`); }
   if (named === null) return null;
   if (named.isSymbolicLink()) throw unsafe('it is a link');
   if (!named.isFile()) throw unsafe('it is not a regular file');
   if (named.nlink !== 1n) throw unsafe('it is a second name for another file');
   if (named.size > BigInt(BINDINGS_LIMIT)) throw unsafe(`it holds more than ${BINDINGS_LIMIT} bytes`);
   let fd;
-  try { fd = openSync(path, READ_FLAGS); } catch (error) { throw unsafe(`it cannot be opened: ${error.code ?? error.message}`); }
+  try { fd = openSync(path, READ_FLAGS); } catch (error) { throw unsafe(`it cannot be opened: ${reasonOf(error)}`); }
   try {
-    const opened = fstatSync(fd, { bigint: true });
-    if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== named.dev || opened.ino !== named.ino) throw unsafe('it changed while it was opened');
-    if (opened.size > BigInt(BINDINGS_LIMIT)) throw unsafe(`it holds more than ${BINDINGS_LIMIT} bytes`);
-    // At most one byte past the opened size, which only a writer could add.
-    const bytes = Buffer.alloc(Number(opened.size) + 1);
-    let length = 0;
-    for (;;) {
-      const count = readSync(fd, bytes, length, bytes.length - length, null);
-      if (!count) break;
-      length += count;
-      if (length === bytes.length) break;
+    let opened, after, again, folderAgain, rootAgain, length = 0;
+    let bytes;
+    try {
+      opened = fstatSync(fd, { bigint: true });
+      if (!opened.isFile() || opened.nlink !== 1n || !same(opened, named)) throw unsafe('it changed while it was opened');
+      if (opened.size > BigInt(BINDINGS_LIMIT)) throw unsafe(`it holds more than ${BINDINGS_LIMIT} bytes`);
+      // At most one byte past the opened size, which only a writer could add.
+      bytes = Buffer.alloc(Number(opened.size) + 1);
+      for (;;) {
+        const count = readSync(fd, bytes, length, bytes.length - length, null);
+        if (!count) break;
+        length += count;
+        if (length === bytes.length) break;
+      }
+      after = fstatSync(fd, { bigint: true });
+      again = lstatOrNull(path);
+      folderAgain = lstatOrNull(folder);
+      rootAgain = statSync(root, { bigint: true });
+    } catch (error) {
+      if (error instanceof BindingError) throw error;
+      throw unsafe(`it cannot be read: ${reasonOf(error)}`);
     }
-    const after = fstatSync(fd, { bigint: true }), again = lstatOrNull(path), folderAgain = lstatOrNull(folder);
-    if (BigInt(length) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.nlink !== 1n
-      || again === null || again.isSymbolicLink() || again.dev !== opened.dev || again.ino !== opened.ino
-      || folderAgain === null || folderAgain.isSymbolicLink() || folderAgain.dev !== parent.dev || folderAgain.ino !== parent.ino) throw unsafe('it changed while it was read');
+    if (BigInt(length) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs || after.nlink !== 1n
+      || again === null || again.isSymbolicLink() || !again.isFile() || again.nlink !== 1n || !same(again, opened)
+      || folderAgain === null || folderAgain.isSymbolicLink() || !same(folderAgain, parent) || !same(rootAgain, rootStat)) throw unsafe('it changed while it was read');
     return bytes.subarray(0, length);
   } finally { closeSync(fd); }
 }
@@ -117,12 +144,40 @@ export function readBindings(root) {
   return { format: 1, path, bindings, precedence, defaults };
 }
 
+// Writes the sidecar as one whole file the reader admits: it is refused before anything is touched when it would hold
+// more than BINDINGS_LIMIT bytes, or when the root or .ia is not a folder of the workspace. It is written to a new
+// file of its own in .ia and renamed over the sidecar, so a link at the name is replaced, never written through, and a
+// reader sees the old file or the new one, never part of either.
 export function writeBindings(root, data) {
   const path = bindingsPath(root);
+  const unsafe = why => unsafeError(path, why);
   const out = { format: 1, bindings: {}, precedence: data.precedence ?? [], defaults: data.defaults ?? {} };
   for (const [key, list] of Object.entries(data.bindings)) out.bindings[key] = list.length === 1 ? list[0] : list;
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(out, null, 2) + '\n');
+  const bytes = Buffer.from(JSON.stringify(out, null, 2) + '\n', 'utf8');
+  if (bytes.length > BINDINGS_LIMIT) throw unsafe(`it would hold more than ${BINDINGS_LIMIT} bytes`);
+  const { folder, parent } = folders(root, path);
+  if (parent === null)
+    try { mkdirSync(folder); } catch (error) { if (error.code !== 'EEXIST') throw unsafe(`.ia cannot be made: ${reasonOf(error)}`); }
+  let made;
+  try { made = lstatOrNull(folder); } catch (error) { throw unsafe(`.ia cannot be read: ${reasonOf(error)}`); }
+  if (made === null || made.isSymbolicLink() || !made.isDirectory()) throw unsafe(made?.isSymbolicLink() ? '.ia is a link or junction' : '.ia is not a folder');
+  const temp = join(folder, `.bindings.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  const discard = () => { try { unlinkSync(temp); } catch { /* the refusal that led here is what the caller is told */ } };
+  let fd;
+  try { fd = openSync(temp, CREATE_FLAGS, 0o666); } catch (error) { throw unsafe(`it cannot be written: ${reasonOf(error)}`); }
+  try {
+    let written = 0;
+    while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
+  } catch (error) {
+    closeSync(fd);
+    discard();
+    throw unsafe(`it cannot be written: ${reasonOf(error)}`);
+  }
+  closeSync(fd);
+  let still;
+  try { still = lstatOrNull(folder); } catch { still = null; }
+  if (still === null || still.isSymbolicLink() || !same(still, made)) { discard(); throw unsafe('.ia changed while it was written'); }
+  try { renameSync(temp, path); } catch (error) { discard(); throw unsafe(`it cannot be replaced: ${reasonOf(error)}`); }
   return path;
 }
 

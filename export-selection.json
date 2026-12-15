@@ -1097,7 +1097,7 @@
     },
     {
       "path": "plugins/ia/scripts/bootstrap.mjs",
-      "sha256": "cc80ebe045a08753687e4f96594f9dac47fc311059c0921cec6d8f57e4ffeef7"
+      "sha256": "9df1fa4526ce14a2fdc10bfbb7b7d0d03d49382e5f7921f907316b18ac1c9420"
     },
     {
       "path": "plugins/ia/scripts/ceiling.mjs",
@@ -1149,7 +1149,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/binding.mjs",
-      "sha256": "29fa9b7da21711d3cc449a93e148e4b8d7f5977ecf31eab27bd3227af1a12df2"
+      "sha256": "075acd58d558f7950fb5420f2dc6c4dedd0b3d4af398824d77cc50f33e5459d8"
     },
     {
       "path": "plugins/ia/scripts/lib/ceiling.mjs",
@@ -1273,7 +1273,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/scratch.mjs",
-      "sha256": "d51281c9fe84260f5d88864ebea5c6dc4589f6959264628f3791971d7b9a48ab"
+      "sha256": "706f458425e06b42c2cef5a8dde26c2fa2be7f0454618c5c448606443fe62ad9"
     },
     {
       "path": "plugins/ia/scripts/lib/trust.mjs",

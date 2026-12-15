@@ -6,7 +6,7 @@
 // core's resolver (a found install, a descriptor passed through) and refuses a
 // CLI below 3.x. How the core finds a CLI is tests/cli.test.mjs's.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -59,6 +59,14 @@ test('the copy keeps explicit adopted source trees and their pins, and ignores q
   assert.deepEqual(JSON.parse(readFileSync(join(scratch, '.ia', 'workspace.json'), 'utf8')), binding);
   assert.ok(existsSync(join(scratch, 'vendor', 'public', '.ia', 'src', 'a.ia')));
   assert.ok(!existsSync(join(scratch, '.ia', 'work')), '.ia/work is never copied');
+});
+
+test('a bindings file that is a second name for another file is refused, not copied as an ordinary file', t => {
+  const { parent, root, scratch } = fixture(t);
+  writeFileSync(join(parent, 'outside.json'), JSON.stringify({ format: 1, bindings: {} }));
+  linkSync(join(parent, 'outside.json'), join(root, '.ia', 'bindings.json'));
+  assert.throws(() => copyWorkspace(root, scratch), /bindings/);
+  assert.ok(!existsSync(join(scratch, '.ia', 'bindings.json')));
 });
 
 test('a nested destination and a traversing binding are refused before anything is copied', t => {

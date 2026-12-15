@@ -62,6 +62,9 @@ export function copyWorkspace(root, scratch) {
     if (rel.split(sep).some(p => p === '.git' || p === 'node_modules')) return false;
     const entry = lstatSync(file);
     assert(!entry.isSymbolicLink(), 'source links or junctions require explicit native qualification');
+    // The bindings file is read only as a file of the workspace (lib/binding.mjs): a copy must not turn a second name
+    // for another file into an ordinary one.
+    assert(rel !== join('.ia', 'bindings.json') || entry.nlink === 1, 'the .ia/bindings.json file is a second name for another file; replace it with a regular file of the workspace');
     if (!entry.isDirectory()) {
       assert(entry.isFile() && entry.size <= 16 * 1024 * 1024, 'scratch input exceeds regular file bound');
       copiedFiles++; copiedBytes += entry.size;
