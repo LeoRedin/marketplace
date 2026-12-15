@@ -367,6 +367,34 @@ test('a link left at the name when the open finds nothing is refused as a link, 
   try { assert.throws(() => readBindings(repo), unsafe(/it is a link/)); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });
 
+test('a failed open is judged as the IA runtime judges one: an open that found nothing is no sidecar, whatever regular file is at the name by then, and any other failure is refused', t => {
+  const dir = sandbox(t);
+  const repo = makeRepo(join(dir, 'repo'), { bindings: { format: 1, bindings: { 'work.task': A } } });
+  const sidecar = join(repo, '.ia', 'bindings.json');
+  const opener = fs.openSync, looker = fs.lstatSync;
+  // The open fails with `code` while a regular file with one name is at the name, as when the sidecar is gone at the
+  // open and back by the look after it; with `unlooked`, that look fails too.
+  const judged = (code, unlooked = false) => {
+    let failed = false;
+    t.mock.method(fs, 'openSync', function (path, ...rest) {
+      if (path === sidecar) { failed = true; throw Object.assign(new Error(`open ${code}`), { code }); }
+      return opener.call(this, path, ...rest);
+    });
+    t.mock.method(fs, 'lstatSync', function (path, ...rest) {
+      if (unlooked && failed && path === sidecar) throw Object.assign(new Error('lstat EACCES'), { code: 'EACCES' });
+      return looker.call(this, path, ...rest);
+    });
+    syncBuiltinESMExports();
+    try { return readBindings(repo); } catch (error) { return error; } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  };
+  for (const [code, unlooked] of [['ENOENT', false], ['ENOTDIR', false], ['ENOENT', true]]) {
+    const read = judged(code, unlooked);
+    assert.equal(read, null, `${code}${unlooked ? ', the look failing too' : ''}: ${read?.message}`);
+  }
+  assert.ok(unsafe(/it cannot be opened: EIO/)(judged('EIO')), 'another failure is refused');
+  assert.ok(unsafe(/it cannot be opened: EIO/)(judged('EIO', true)), 'another failure is refused, the look failing too');
+});
+
 test('a nested folder whose .ia is a dangling link is its own workspace to the commands, which refuse it, and the enclosing bindings stay as they are', t => {
   const dir = sandbox(t);
   const outer = makeRepo(join(dir, 'outer'), { bindings: { format: 1, bindings: { 'work.task': A } } });

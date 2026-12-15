@@ -100,12 +100,15 @@ function sidecarBytes(root) {
   if (named.size > BigInt(BINDINGS_LIMIT)) throw unsafe(`it holds more than ${BINDINGS_LIMIT} bytes`);
   let fd, closed = false;
   try { fd = openSync(path, READ_FLAGS); } catch (error) {
-    // A failed open is judged by what is at the name then, as the IA runtime judges it: nothing there is no sidecar;
-    // a link (an open that follows links finds nothing behind a dangling one) or anything else is refused as such.
+    // A failed open is judged as the IA runtime judges one (readOptionalWorkspaceBytes): what is at the name by then is
+    // refused when it is a link (an open that follows links finds nothing behind a dangling one), anything but a regular
+    // file, or a second name; otherwise an open that found nothing (ENOENT, or ENOTDIR on a path through a file) is no
+    // sidecar, whatever regular file is at the name by then or when the name cannot be looked at, and any other failure
+    // is refused with its cause.
     let there;
-    try { there = lstatOrNull(path); } catch { there = undefined; }
-    if (there === null && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return null;
-    if (there) judgeName(there, unsafe);
+    try { there = lstatOrNull(path); } catch { there = null; }
+    if (there !== null) judgeName(there, unsafe);
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
     throw unsafe(`it cannot be opened: ${reasonOf(error)}`);
   }
   try {
