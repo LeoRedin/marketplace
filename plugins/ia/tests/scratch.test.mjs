@@ -130,6 +130,43 @@ test('a bindings file replaced, added or removed while the workspace is copied r
   during(() => rmSync(sidecar), 2);
 });
 
+test('a volume that reports inode 0 or all ones cannot prove the copy met the file read: the copy refuses it, and a large inode copies', t => {
+  const { parent, root } = fixture(t);
+  const sidecar = join(root, '.ia', 'bindings.json');
+  const valid = JSON.stringify({ format: 1, bindings: {} });
+  writeFileSync(sidecar, valid);
+  const real = fs.statSync(sidecar, { bigint: true });
+  // The sidecar's bigint stats carry `ino` once the copy has started, or throughout.
+  const report = (ino, throughout) => {
+    let copying = false;
+    for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
+      const original = fs[name];
+      t.mock.method(fs, name, function (...args) {
+        const stats = original.apply(this, args);
+        if (!(throughout || copying) || typeof stats?.ino !== 'bigint' || stats.dev !== real.dev || stats.ino !== real.ino) return stats;
+        return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ino });
+      });
+    }
+    const copier = fs.cpSync;
+    t.mock.method(fs, 'cpSync', function (...args) { copying = true; return copier.apply(this, args); });
+    syncBuiltinESMExports();
+  };
+  // Node gives a bigint inode of all ones as -1n.
+  for (const [index, ino] of [0n, -1n].entries()) {
+    const target = join(parent, `copy-inode-${index}`);
+    mkdirSync(target);
+    report(ino, false);
+    try {
+      assert.throws(() => copyWorkspace(root, target), e => e.code === 'IA-CORE-BINDINGS-UNSAFE' && e.message.includes(`(the volume reports inode ${BigInt.asUintN(64, ino)}, so a file's identity cannot be proven)`), `inode ${ino}`);
+    } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  }
+  const target = join(parent, 'copy-inode-large');
+  mkdirSync(target);
+  report(-2n, true);
+  try { copyWorkspace(root, target); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(join(target, '.ia', 'bindings.json'), 'utf8'), valid, 'a large inode is an identity like any other');
+});
+
 test('removeTree removes a copy whose folders were made read-only, so a refused copy leaves nothing behind', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions that bind removal' }, t => {
   const { parent } = fixture(t);
   const tree = join(parent, 'tree');
