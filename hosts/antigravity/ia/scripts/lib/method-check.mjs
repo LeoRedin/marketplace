@@ -61,7 +61,7 @@ export async function runMethodCheck({ input, activityKey, pinRoot, workspaceRoo
   const after = await resolveConsumerSubject({ root: workspaceRoot, workspaceIdentity: pin.workspace.identity, importNative: runtime.importNative });
   loadMethodClosure(input.closureSha256, { storeRoot });
   let pinChanged = true;
-  try { pinChanged = canonicalMethod(readMethodPin(pinRoot)) !== canonicalMethod(pin); } catch { /* Retain execution evidence, but never current success. */ }
+  try { pinChanged = canonicalMethod(readMethodPin(pinRoot, { workspaceRoot })) !== canonicalMethod(pin); } catch { /* Retain execution evidence, but never current success. */ }
   const { artifacts, ...outcome } = result;
   const inputsChanged = executorSubjectsChanged(workspaceRoot, execution.subjects, directory);
   const executionSnapshotChanged = snapshotInventory(executionRoot).sha256 !== snapshot.sha256;

@@ -1217,7 +1217,7 @@
     },
     {
       "path": "plugins/ia/scripts/lib/method-check.mjs",
-      "sha256": "e1b3b9e433ef55ce39b7e960a5d5db024ff127060f66d9bbbc8bac30a9711812"
+      "sha256": "10e930a833ac1f104d95b89c7b6a361808844bbf405df0f81dacdff4c340e2bc"
     },
     {
       "path": "plugins/ia/scripts/lib/method-closure.mjs",
